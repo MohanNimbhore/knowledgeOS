@@ -1,0 +1,169 @@
+/**
+ * Authentication controllers.
+ */
+
+const { register, login, refresh: refreshAuth, logout } = require('../services/authService');
+
+/**
+ * POST /api/auth/register
+ * @param {import('express').Request} req - Express request
+ * @param {import('express').Response} res - Express response
+ * @param {import('express').NextFunction} next - Express next function
+ */
+async function registerController(req, res, next) {
+  try {
+    const result = await register(req.body);
+
+    // Set refresh token as HttpOnly cookie
+    res.cookie('refreshToken', result.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      path: '/api/auth/refresh',
+    });
+
+    // Don't send refresh token in response body
+    const { refreshToken: _rt, ...response } = result;
+
+    res.status(201).json({
+      data: response,
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/auth/login
+ * @param {import('express').Request} req - Express request
+ * @param {import('express').Response} res - Express response
+ * @param {import('express').NextFunction} next - Express next function
+ */
+async function loginController(req, res, next) {
+  try {
+    const result = await login(req.body);
+
+    // Set refresh token as HttpOnly cookie
+    res.cookie('refreshToken', result.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      path: '/api/auth/refresh',
+    });
+
+    const { refreshToken: _rt, ...response } = result;
+
+    res.status(200).json({
+      data: response,
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/auth/refresh
+ * @param {import('express').Request} req - Express request
+ * @param {import('express').Response} res - Express response
+ * @param {import('express').NextFunction} next - Express next function
+ */
+async function refreshController(req, res, next) {
+  try {
+    const refreshToken = req.cookies.refreshToken;
+
+    if (!refreshToken) {
+      return res.status(401).json({
+        error: { code: 'MISSING_REFRESH_TOKEN', message: 'Refresh token not provided' },
+      });
+    }
+
+    const result = await refreshAuth(refreshToken);
+
+    // Set new refresh token as HttpOnly cookie
+    res.cookie('refreshToken', result.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      path: '/api/auth/refresh',
+    });
+
+    const { refreshToken: _rt, ...response } = result;
+
+    res.status(200).json({
+      data: response,
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    // Clear cookie on error
+    res.clearCookie('refreshToken', { path: '/api/auth/refresh' });
+    next(err);
+  }
+}
+
+/**
+ * POST /api/auth/logout
+ * @param {import('express').Request} req - Express request
+ * @param {import('express').Response} res - Express response
+ * @param {import('express').NextFunction} next - Express next function
+ */
+async function logoutController(req, res, next) {
+  try {
+    const refreshToken = req.cookies.refreshToken;
+
+    await logout(refreshToken);
+
+    // Clear cookie
+    res.clearCookie('refreshToken', { path: '/api/auth/refresh' });
+
+    res.status(200).json({
+      data: { message: 'Logged out successfully' },
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/auth/me
+ * @param {import('express').Request} req - Express request
+ * @param {import('express').Response} res - Express response
+ * @param {import('express').NextFunction} next - Express next function
+ */
+async function meController(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required' },
+      });
+    }
+
+    res.status(200).json({
+      data: {
+        user: {
+          id: req.user.id,
+          email: req.user.email,
+        },
+        organization: req.user.organizationId
+          ? { id: req.user.organizationId, role: req.user.role }
+          : null,
+      },
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  registerController,
+  loginController,
+  refreshController,
+  logoutController,
+  meController,
+};
