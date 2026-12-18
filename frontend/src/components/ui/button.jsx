@@ -89,3 +89,4 @@ Button.displayName = "Button";
 
 module.exports = Button;
 module.exports.default = Button;
+module.exports.Button = Button;

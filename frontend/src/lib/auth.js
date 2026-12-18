@@ -36,6 +36,10 @@ function removeToken() {
  */
 async function register(data) {
   const response = await api.post("/auth/register", data);
+  const { accessToken } = response.data.data || {};
+  if (accessToken) {
+    setToken(accessToken);
+  }
   return response.data;
 }
 

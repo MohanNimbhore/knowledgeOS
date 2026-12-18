@@ -27,3 +27,4 @@ Input.displayName = "Input";
 
 module.exports = Input;
 module.exports.default = Input;
+module.exports.Input = Input;
