@@ -6,6 +6,7 @@ const { env } = require('./config/env');
 const { errorHandler, AppError } = require('./middleware/errorHandler');
 const { requestIdMiddleware } = require('./middleware/requestId');
 const apiRouter = require('./routes/index');
+const healthRouter = require('./routes/health');
 const { logger } = require('./lib/logger');
 
 const app = express();
@@ -42,6 +43,7 @@ app.use((req, _res, next) => {
 // API routes
 app.use('/api', apiRouter);
 app.use('/api/v1', apiRouter);
+app.use('/health', healthRouter);
 
 // 404 handler
 app.use((_req, _res, next) => {
