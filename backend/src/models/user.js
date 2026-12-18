@@ -12,13 +12,13 @@ const { query } = require('../config/db');
  * @param {string} lastName - User last name
  * @returns {Promise<Object>} Created user record
  */
-async function createUser(email, passwordHash, firstName, lastName) {
+async function createUser(email, passwordHash, firstName, lastName, client) {
   const sql = `
     INSERT INTO users (email, password_hash, first_name, last_name)
     VALUES ($1, $2, $3, $4)
     RETURNING id, email, first_name, last_name, email_verified, created_at
   `;
-  const res = await query(sql, [email, passwordHash, firstName, lastName]);
+  const res = await (client ? client.query : query)(sql, [email, passwordHash, firstName, lastName]);
   return res.rows[0];
 }
 

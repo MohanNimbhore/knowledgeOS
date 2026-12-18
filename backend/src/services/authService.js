@@ -15,6 +15,7 @@ const {
   verifyRefreshToken,
   revokeToken,
 } = require('../services/tokenService');
+const { getClient } = require('../config/db');
 const { env } = require('../config/env');
 const { AppError } = require('../middleware/errorHandler');
 
@@ -32,52 +33,66 @@ const { AppError } = require('../middleware/errorHandler');
 async function register(data) {
   const { email, password, firstName, lastName, organizationName, organizationSlug } = data;
 
-  // Check for existing user
-  const existing = await findUserByEmail(email);
-  if (existing) {
-    throw new AppError('Email already registered', 409, 'EMAIL_ALREADY_EXISTS');
-  }
+  const client = await getClient();
+  await client.query('BEGIN');
+  try {
+    // Check for existing user
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      await client.query('ROLLBACK');
+      client.release();
+      throw new AppError('Email already registered', 409, 'EMAIL_ALREADY_EXISTS');
+    }
 
-  // Hash password
-  const passwordHash = await hashPassword(password);
+    // Hash password
+    const passwordHash = await hashPassword(password);
 
-  // Create user
-  const user = await createUser(email, passwordHash, firstName, lastName);
+    // Create user
+    const user = await createUser(email, passwordHash, firstName, lastName, client);
 
-  // Create organization
-  const organization = await createOrganization(
-    organizationName,
-    organizationSlug,
-    user.id
-  );
+    // Create organization
+    const organization = await createOrganization(
+      organizationName,
+      organizationSlug,
+      user.id,
+      client
+    );
 
-  // Add user as owner member
-  await addMember(organization.id, user.id, 'owner');
+    // Add user as owner member
+    await addMember(organization.id, user.id, 'owner', client);
 
-  // Generate tokens
-  const accessToken = generateAccessToken({
-    id: user.id,
-    email: user.email,
-    organizationId: organization.id,
-    role: 'owner',
-  });
-  const refreshToken = await issueRefreshToken(user.id);
+    await client.query('COMMIT');
+    client.release();
 
-  return {
-    user: {
+    // Generate tokens (outside transaction)
+    const accessToken = generateAccessToken({
       id: user.id,
       email: user.email,
-      firstName: user.first_name,
-      lastName: user.last_name,
-    },
-    organization: {
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-    },
-    accessToken,
-    refreshToken,
-  };
+      organizationId: organization.id,
+      role: 'owner',
+    });
+    const refreshToken = await issueRefreshToken(user.id);
+
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        firstName: user.first_name,
+        lastName: user.last_name,
+      },
+      organization: {
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+      },
+      accessToken,
+      refreshToken,
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    client.release();
+    throw err;
+  }
 }
 
 /**

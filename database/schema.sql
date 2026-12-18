@@ -48,20 +48,20 @@ CREATE TABLE organizations (
   slug VARCHAR(100) NOT NULL UNIQUE,
   domain VARCHAR(255),
   settings JSONB NOT NULL DEFAULT '{}',
-  created_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  owner_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at TIMESTAMPTZ
 );
 
 CREATE INDEX idx_organizations_slug ON organizations(slug);
-CREATE INDEX idx_organizations_created_by ON organizations(created_by);
+CREATE INDEX idx_organizations_owner_id ON organizations(owner_id);
 CREATE INDEX idx_organizations_deleted_at ON organizations(deleted_at);
 
 -- ============================================
--- memberships
+-- organization_members
 -- ============================================
-CREATE TABLE memberships (
+CREATE TABLE organization_members (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -73,10 +73,10 @@ CREATE TABLE memberships (
   UNIQUE (user_id, organization_id)
 );
 
-CREATE INDEX idx_memberships_user_id ON memberships(user_id);
-CREATE INDEX idx_memberships_org_id ON memberships(organization_id);
-CREATE INDEX idx_memberships_org_role ON memberships(organization_id, role);
-CREATE INDEX idx_memberships_org_status ON memberships(organization_id, status);
+CREATE INDEX idx_organization_members_user_id ON organization_members(user_id);
+CREATE INDEX idx_organization_members_org_id ON organization_members(organization_id);
+CREATE INDEX idx_organization_members_org_role ON organization_members(organization_id, role);
+CREATE INDEX idx_organization_members_org_status ON organization_members(organization_id, status);
 
 -- ============================================
 -- invitations
@@ -238,7 +238,7 @@ CREATE TRIGGER users_updated_at BEFORE UPDATE ON users
 CREATE TRIGGER organizations_updated_at BEFORE UPDATE ON organizations
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
-CREATE TRIGGER memberships_updated_at BEFORE UPDATE ON memberships
+CREATE TRIGGER organization_members_updated_at BEFORE UPDATE ON organization_members
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 CREATE TRIGGER documents_updated_at BEFORE UPDATE ON documents

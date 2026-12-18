@@ -6,6 +6,7 @@
 
 import { Pool } from "pg";
 import { readFileSync, readdirSync } from "fs";
+import { join } from "path";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {

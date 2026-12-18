@@ -11,13 +11,13 @@ const { query } = require('../config/db');
  * @param {string} ownerId - Owner user UUID
  * @returns {Promise<Object>} Created organization record
  */
-async function createOrganization(name, slug, ownerId) {
+async function createOrganization(name, slug, ownerId, client) {
   const sql = `
     INSERT INTO organizations (name, slug, owner_id)
     VALUES ($1, $2, $3)
     RETURNING id, name, slug, owner_id, created_at
   `;
-  const res = await query(sql, [name, slug, ownerId]);
+  const res = await (client ? client.query : query)(sql, [name, slug, ownerId]);
   return res.rows[0];
 }
 
@@ -60,13 +60,13 @@ async function getUserOrganizations(userId) {
  * @param {string} role - Member role (owner, admin, member)
  * @returns {Promise<Object>} Created membership record
  */
-async function addMember(organizationId, userId, role) {
+async function addMember(organizationId, userId, role, client) {
   const sql = `
     INSERT INTO organization_members (organization_id, user_id, role)
     VALUES ($1, $2, $3)
     RETURNING id, organization_id, user_id, role, created_at
   `;
-  const res = await query(sql, [organizationId, userId, role]);
+  const res = await (client ? client.query : query)(sql, [organizationId, userId, role]);
   return res.rows[0];
 }
 
