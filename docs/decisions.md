@@ -30,7 +30,7 @@ Each decision record follows:
 **Decision:** Use a pnpm workspaces monorepo. `apps/web` (Next.js) and `apps/api` (Express.js) are separate deployable apps; `packages/ui`, `packages/config`, `packages/db`, `packages/types`, `packages/utils` are shared.
 
 **Consequences:**
-- (+) Single source of truth for TypeScript types and Zod schemas.
+- (+) Single source of truth for Zod schemas.
 - (+) Atomic changes across frontend/backend in one PR.
 - (−) Slightly more complex CI configuration; careful build ordering needed.
 
@@ -229,20 +229,22 @@ Each decision record follows:
 
 ---
 
-## ADR-013: Shared TypeScript/Zod Contracts via `packages/types`
+## ADR-013: Shared Zod Contracts via `packages/types` (Future Milestone)
 
-**Status:** Proposed
+**Status:** Future Plan (Not Implemented)
 
-**Context:** Frontend and backend must agree on request/response shapes.
+**Context:** Frontend and backend must agree on request/response shapes. Currently, Zod schemas are defined inline in each workspace.
 
-**Decision:** Zod schemas + TypeScript interfaces in `packages/types`, imported by both apps.
+**Decision:** Extract shared Zod schemas to `packages/types`, imported by both apps. TypeScript interfaces are not used (JavaScript-only architecture).
 
 **Consequences:**
-- (+) End-to-end type safety; contract changes break both sides at compile time.
+- (+) Single source of truth for Zod schemas; eliminates contract drift at runtime.
+- (−) No TypeScript compile-time type safety (JavaScript-only).
 - (−) No machine-readable OpenAPI doc generated from Zod (Swagger spec maintained separately).
 
 **Alternatives considered:**
 - OpenAPI codegen: rejected; adds build complexity not needed at MVP.
+- TypeScript shared types: rejected; project is JavaScript-only.
 
 ---
 
@@ -278,7 +280,7 @@ Each decision record follows:
 | ADR-010 | Chunking 800/120/Top-5 | Proposed (locked settings) |
 | ADR-011 | SSE streaming | Proposed |
 | ADR-012 | Soft deletes | Proposed |
-| ADR-013 | Shared `packages/types` | Proposed |
+| ADR-013 | Shared `packages/types` (Zod only) | Future Plan |
 | ADR-014 | Dark enterprise design system | Proposed (locked) |
 
 All decisions are **Proposed** pending stakeholder approval. Once approved, they become binding constraints for implementation.

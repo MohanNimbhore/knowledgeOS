@@ -54,12 +54,12 @@ Per the master system prompt, P0 must be complete before P1/P2:
 | Task | Description |
 |---|---|
 | M0.1 | Initialize pnpm workspaces monorepo (`apps/web`, `apps/api`, `packages/{ui,config,db,types,utils}`) |
-| M0.2 | Configure TypeScript, ESLint, Prettier, Tailwind presets in `packages/config` |
+| M0.2 | Configure ESLint, Prettier, Tailwind presets in `packages/config` |
 | M0.3 | Set up `packages/db` with schema/migrations for all 10 tables |
 | M0.4 | Configure pgvector extension and `document_chunks.embedding vector(1536)` |
 | M0.5 | Set up Express.js app structure (`apps/api`) with middleware, routes, services, repositories, jobs |
-| M0.6 | Add Swagger/OpenAPI spec stub (`apps/api/swagger.ts`) |
-| M0.7 | Configure `turbo.json`, CI pipeline (lint → typecheck → test → build) |
+| M0.6 | Add Swagger/OpenAPI spec stub (`apps/api/swagger.js`) |
+| M0.7 | Configure `turbo.json`, CI pipeline (lint → test → build) |
 | M0.8 | `.env.example` for API and Web with all required variables |
 
 **Exit criteria:** `pnpm install`, `pnpm build`, `pnpm test` pass on empty schema; CI green.
@@ -136,7 +136,7 @@ Per the master system prompt, P0 must be complete before P1/P2:
 | M5.2 | `audit_logs` table + immutable append-only logging for mutating actions |
 | M5.3 | Rate limiting (auth: 5/min, general: 100/min, RAG: 20/min) |
 | M5.4 | Global exception handling, standard error envelopes, request ID tracing |
-| M5.5 | Seed script (`packages/db/seed/nexora-seed.ts`) with 10 Nexora documents |
+| M5.5 | Seed script (`packages/db/seed/nexora-seed.js`) with 10 Nexora documents |
 | M5.6 | E2E Playwright tests: login → upload → ask question → verify citation |
 | M5.7 | Documentation review, final approval, beta release readiness |
 

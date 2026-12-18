@@ -65,6 +65,19 @@ const CardContent = React.forwardRef(({ className, ...props }, ref) => (
 CardContent.displayName = "CardContent";
 
 /**
+ * CardDescription component.
+ * @param {Object} props - Component props
+ * @param {string} [props.className] - Additional CSS classes
+ * @param {Object} props.ref - React ref
+ * @param {import('react').HTMLAttributes<HTMLParagraphElement>} props.otherProps - Additional props
+ */
+const CardDescription = React.forwardRef(({ className, ...props }, ref) => (
+  <p ref={ref} className={cn("text-sm text-muted-foreground", className)} {...props} />
+));
+
+CardDescription.displayName = "CardDescription";
+
+/**
  * CardFooter component.
  * @param {Object} props - Component props
  * @param {string} [props.className] - Additional CSS classes
@@ -77,11 +90,5 @@ const CardFooter = React.forwardRef(({ className, ...props }, ref) => (
 
 CardFooter.displayName = "CardFooter";
 
-module.exports = {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  CardFooter,
-  default: { Card, CardHeader, CardTitle, CardContent, CardFooter },
-};
+export { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter };
+export default { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter };

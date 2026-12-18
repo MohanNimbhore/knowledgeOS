@@ -9,7 +9,7 @@
 
 ## 1. Overview
 
-A RESTful JSON API built with **Express.js** and TypeScript, served from `apps/api`. Base path: `/api/v1`.
+A RESTful JSON API built with **Express.js** and JavaScript (CommonJS), served from `apps/api`. Base path: `/api/v1`.
 
 **Conventions:**
 - Resource-based URLs using plural nouns (`/documents`, `/conversations`).
@@ -26,7 +26,7 @@ A RESTful JSON API built with **Express.js** and TypeScript, served from `apps/a
 ## 2. API Documentation (Swagger / OpenAPI)
 
 - OpenAPI 3.0 spec generated and served at `/api/docs` (Swagger UI).
-- Spec defined in `apps/api/swagger.ts` and annotated on Express routes.
+- Spec defined in `apps/api/swagger.js` and annotated on Express routes.
 - All request/response schemas use shared Zod types from `packages/types`.
 
 ---
@@ -248,70 +248,35 @@ data: {"type":"done"}
 
 ---
 
-## 17. TypeScript / Zod Contracts (Shared)
+## 17. Shared Zod Contracts (Future Plan)
 
-Shared via `packages/types/src/api.ts`:
+Shared via `packages/types/src/api.js` (not yet implemented):
 
-```typescript
-export interface User {
-  id: string;
-  email: string;
-  firstName?: string;
-  lastName?: string;
-  emailVerified: boolean;
-  createdAt: string;
-}
+> **Note:** This section describes the planned shared contract layer. Currently, Zod schemas are defined inline in each workspace. A future milestone will extract shared schemas to `packages/types` for both frontend and backend consumption.
 
-export interface Organization {
-  id: string;
-  name: string;
-  slug: string;
-  domain?: string;
-  settings: Record<string, unknown>;
-  createdAt: string;
-}
+```javascript
+// Example Zod schema structure (planned)
+import { z } from 'zod';
 
-export interface Membership {
-  id: string;
-  userId: string;
-  organizationId: string;
-  role: 'owner' | 'admin' | 'member' | 'viewer';
-  status: 'active' | 'invited' | 'inactive';
-}
+export const UserSchema = z.object({
+  id: z.string().uuid(),
+  email: z.string().email(),
+  firstName: z.string().optional(),
+  lastName: z.string().optional(),
+  emailVerified: z.boolean(),
+  createdAt: z.string().datetime(),
+});
 
-export interface Document {
-  id: string;
-  organizationId: string;
-  ownerId: string;
-  title: string;
-  description?: string;
-  fileName: string;
-  mimeType: string;
-  status: 'uploading' | 'processing' | 'indexed' | 'error';
-  category?: string;
-  chunkCount: number;
-  createdAt: string;
-}
+export const OrganizationSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  slug: z.string(),
+  domain: z.string().optional(),
+  settings: z.record(z.unknown()),
+  createdAt: z.string().datetime(),
+});
 
-export interface Message {
-  id: string;
-  conversationId: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  createdAt: string;
-}
-
-export interface MessageSource {
-  documentId: string;
-  documentTitle: string;
-  chunkId: string;
-  relevanceScore: number;
-}
-
-export interface PaginationMeta {
-  cursor?: string;
-  hasMore: boolean;
-}
+// ... additional schemas for Membership, Document, Message, MessageSource, PaginationMeta
 ```
 
 ---
@@ -329,6 +294,6 @@ export interface PaginationMeta {
 - [ ] Standard success/error envelopes defined
 - [ ] HTTP status codes and rate limiting policy defined
 - [ ] CORS and versioning strategy defined
-- [ ] Shared TypeScript/Zod contracts specified
+- [ ] Shared Zod contracts specified (future milestone)
 
 **Next step:** Review and approve this API design before proceeding to RAG pipeline design.

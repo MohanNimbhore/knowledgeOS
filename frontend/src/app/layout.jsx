@@ -7,7 +7,7 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className="bg-background text-foreground antialiased">
+    <html lang="en" className="dark bg-background text-foreground antialiased">
       <body>{children}</body>
     </html>
   );

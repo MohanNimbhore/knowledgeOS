@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Organization selection page - KnowledgeOS.
  * Follows the approved dark enterprise SaaS design system.

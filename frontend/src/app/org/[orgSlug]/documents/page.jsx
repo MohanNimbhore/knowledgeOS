@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Document library page - KnowledgeOS.
  * Protected route - requires authentication and organization context.

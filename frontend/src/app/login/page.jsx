@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Login page - KnowledgeOS authentication.
  * Follows the approved dark enterprise SaaS design system.

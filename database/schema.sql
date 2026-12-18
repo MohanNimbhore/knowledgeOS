@@ -187,38 +187,26 @@ CREATE TABLE conversations (
   deleted_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_conversations_org_user_updated ON conversations(organization_id, user_id, updated_at DESC);
-CREATE INDEX idx_conversations_deleted_at ON conversations(deleted_at);
+CREATE INDEX idx_conversations_org_user_updated ON conversations(organization_id, user_id, updated_at DESC, id DESC);
+CREATE INDEX idx_conversations_deleted_at ON conversations(deleted_at) WHERE deleted_at IS NULL;
 
 -- ============================================
 -- messages
 -- ============================================
+-- Individual chat messages (user or assistant). `sources` stores trusted
+-- source metadata (JSONB) from the server-side context builder for assistant
+-- messages; it is NULL for user messages.
 CREATE TABLE messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
   content TEXT NOT NULL,
-  metadata JSONB NOT NULL DEFAULT '{}',
+  sources JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_messages_conversation_created ON messages(conversation_id, created_at ASC);
+CREATE INDEX idx_messages_conversation_created ON messages(conversation_id, created_at ASC, id ASC);
 CREATE INDEX idx_messages_role ON messages(role);
-
--- ============================================
--- message_sources (citations)
--- ============================================
-CREATE TABLE message_sources (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-  document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  document_chunk_id UUID NOT NULL REFERENCES document_chunks(id) ON DELETE CASCADE,
-  relevance_score DOUBLE PRECISION,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_message_sources_message_id ON message_sources(message_id);
-CREATE INDEX idx_message_sources_chunk_id ON message_sources(document_chunk_id);
 
 -- ============================================
 -- audit_logs (append-only, immutable)
@@ -254,7 +242,4 @@ CREATE TRIGGER memberships_updated_at BEFORE UPDATE ON memberships
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 CREATE TRIGGER documents_updated_at BEFORE UPDATE ON documents
-  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE TRIGGER conversations_updated_at BEFORE UPDATE ON conversations
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

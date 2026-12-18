@@ -15,8 +15,8 @@ The stack is locked per the KnowledgeOS Master System Prompt:
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui, Framer Motion |
-| Backend | Node.js, Express.js, TypeScript, REST APIs |
+| Frontend | Next.js, React, JavaScript (JSX), Tailwind CSS, shadcn/ui, Framer Motion |
+| Backend | Node.js, Express.js, JavaScript (CommonJS), REST APIs |
 | Database | PostgreSQL, pgvector |
 | AI / RAG | OpenAI API, LangChain.js, text embeddings |
 | Storage | AWS S3 |
@@ -44,14 +44,14 @@ knowledgeOS/
 │   │   │   │   │   ├── documents/    # document library
 │   │   │   │   │   ├── chat/         # RAG chat interface
 │   │   │   │   │   ├── settings/     # org settings, members, audit logs
-│   │   │   │   │   └── layout.tsx    # org sidebar + auth guard
+│   │   │   │   │   └── layout.jsx    # org sidebar + auth guard
 │   │   │   │   └── api/              # Next.js API routes (BFF webhooks only)
 │   │   │   ├── components/           # shadcn/ui + feature components
 │   │   │   ├── lib/                  # api client, auth, utils
 │   │   │   └── styles/
 │   │   ├── public/
-│   │   ├── next.config.ts
-│   │   ├── tailwind.config.ts
+│   │   ├── next.config.js
+│   │   ├── tailwind.config.js
 │   │   └── package.json
 │   └── api/                          # Express.js backend
 │       ├── src/
@@ -63,18 +63,18 @@ knowledgeOS/
 │       │   ├── repositories/         # data access (pg queries)
 │       │   ├── jobs/                 # BullMQ workers (parse, chunk, embed, index)
 │       │   ├── lib/                  # db, s3, openai, langchain, redis, logger
-│       │   └── app.ts
+│       │   └── app.js
 │       ├── test/
 │       │   ├── unit/
 │       │   ├── integration/
 │       │   └── e2e/
-│       ├── swagger.ts                # OpenAPI / Swagger spec
+│       ├── swagger.js                # OpenAPI / Swagger spec
 │       └── package.json
 ├── packages/
 │   ├── ui/                           # Shared shadcn/ui component library
-│   ├── config/                       # Shared tsconfig, eslint, tailwind presets
+│   ├── config/                       # Shared ESLint, Tailwind presets
 │   ├── db/                           # Schema, migrations, seed (single source of truth for SQL)
-│   ├── types/                        # Shared TypeScript types + Zod schemas (API contracts)
+│   ├── types/                        # Shared Zod schemas (API contracts)
 │   └── utils/                        # Shared helpers (slug, validation, logging)
 ├── docs/                             # This documentation
 ├── .env.example
@@ -93,7 +93,7 @@ packages:
 ```
 
 ### Why pnpm workspaces
-- Shared TypeScript types and Zod schemas eliminate frontend/backend contract drift.
+- Shared Zod schemas eliminate frontend/backend contract drift.
 - Single `db/` package owns the schema; migrations are applied to the Express API.
 - Independent builds per workspace.
 
@@ -333,15 +333,15 @@ sequenceDiagram
 
 | Layer | Tool | Scope | Location |
 |---|---|---|---|
-| **Unit** | Jest | Pure functions, validators, services without DB | `*.spec.ts` |
+| **Unit** | Jest | Pure functions, validators, services without DB | `*.spec.js` |
 | **Integration** | Jest + Testcontainers (PostgreSQL + Redis) | Express controllers + DB, BullMQ workers, auth middleware | `apps/api/test/integration/` |
 | **Contract** | Supertest | OpenAPI/Zod schema validation of request/response | `apps/api/test/integration/` |
 | **E2E** | Playwright | Critical user journeys (login → upload → ask question) | `apps/web/tests/e2e/` |
 | **Vector** | pgvector test container | Similarity search correctness, index usage (EXPLAIN) | `apps/api/test/integration/` |
 
-**CI Pipeline:** lint → typecheck → unit tests → integration tests (ephemeral DB/Redis via Testcontainers) → build. E2E runs on merge to `main` against a preview environment.
+**CI Pipeline:** lint → unit tests → integration tests (ephemeral DB/Redis via Testcontainers) → build. E2E runs on merge to `main` against a preview environment.
 
-**Test Data:** Seeded via `packages/db/seed/nexora-seed.ts` (see Raw Data Plan in `docs/database-design.md`).
+**Test Data:** Seeded via `packages/db/seed/nexora-seed.js` (see Raw Data Plan in `docs/database-design.md`).
 
 ---
 
@@ -377,8 +377,8 @@ C4Container
 
     Person(user, "Knowledge Worker")
     System_Boundary(knowledgeos, "KnowledgeOS") {
-        Container(web, "Web Application", "Next.js, React, TypeScript", "Browser UI, auth, chat, document library")
-        Container(api, "API Application", "Express.js, TypeScript", "Auth, documents, RAG orchestration, ingestion workers")
+        Container(web, "Web Application", "Next.js, React, JavaScript (JSX)", "Browser UI, auth, chat, document library")
+        Container(api, "API Application", "Express.js, JavaScript (CommonJS)", "Auth, documents, RAG orchestration, ingestion workers")
         ContainerDb(db, "Database", "PostgreSQL 16 + pgvector", "Users, orgs, documents, chunks, conversations, messages, audit")
         Container(cache, "Cache / Queue", "Redis", "BullMQ queues, refresh token store")
     }

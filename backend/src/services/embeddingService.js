@@ -4,17 +4,10 @@
  * Supports batch processing, rate-limit handling, and exponential backoff.
  */
 
-const { OpenAI } = require('openai');
+const { openai, EMBEDDING_MODEL, EXPECTED_DIMENSIONS } = require('./openaiClient');
 const { env } = require('../config/env');
 const { logger } = require('../lib/logger');
 const { AppError } = require('../middleware/errorHandler');
-
-const openai = new OpenAI({
-  apiKey: env.OPENAI_API_KEY,
-});
-
-const EMBEDDING_MODEL = env.OPENAI_EMBEDDING_MODEL;
-const EXPECTED_DIMENSIONS = parseInt(env.EMBEDDING_DIMENSIONS, 10);
 const DEFAULT_BATCH_SIZE = parseInt(env.EMBEDDING_BATCH_SIZE, 10);
 
 /**

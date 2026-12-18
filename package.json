@@ -15,7 +15,7 @@
     "build": "npm run build:frontend && npm run build:backend",
     "start": "npm run start --workspace=backend",
     "lint": "npm run lint --workspace=frontend && npm run lint --workspace=backend",
-    "db:migrate": "node database/scripts/run-migrations.js",
+    "db:migrate": "node database/migrations/run-migrations.js",
     "db:seed": "node scripts/seed.js"
   },
   "engines": {

@@ -56,7 +56,36 @@ function validateQuery(schema) {
   };
 }
 
+/**
+ * Middleware to validate route parameters against a Zod schema.
+ * @param {import('zod').ZodSchema} schema - Zod schema for req.params
+ * @returns {Function} Express middleware function
+ */
+function validateParams(schema) {
+  return (req, res, next) => {
+    try {
+      req.params = schema.parse(req.params);
+      next();
+    } catch (err) {
+      if (err instanceof ZodError) {
+        return res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Parameter validation failed',
+            details: err.errors.map((e) => ({
+              field: e.path.join('.'),
+              message: e.message,
+            })),
+          },
+        });
+      }
+      next(err);
+    }
+  };
+}
+
 module.exports = {
   validateBody,
   validateQuery,
+  validateParams,
 };

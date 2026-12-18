@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Dashboard page - KnowledgeOS.
  * Protected route - requires authentication.

@@ -1,12 +1,7 @@
 module.exports = {
-  root: true,
   ignores: ["!**/*"],
-  plugins: {
-    "@typescript-eslint/eslint-plugin": {},
-    "@typescript-eslint/parser": {},
-  },
+  plugins: {},
   rules: {
-    "@typescript-eslint/no-explicit-any": "warn",
-    "@typescript-eslint/no-unused-vars": ["warn", { "argsIgnorePattern": "^_" }],
+    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_" }],
   },
 };

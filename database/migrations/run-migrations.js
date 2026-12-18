@@ -6,7 +6,6 @@
 
 import { Pool } from "pg";
 import { readFileSync, readdirSync } from "fs";
-import { join } from "path";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
@@ -34,7 +33,8 @@ async function runMigrations() {
     const appliedSet = new Set(applied.map((r) => r.filename));
 
     // List migration files
-    const migrationsDir = join(__dirname, "migrations");
+    // The SQL files live alongside this runner in database/migrations/.
+    const migrationsDir = __dirname;
     const files = readdirSync(migrationsDir).sort();
 
     for (const file of files) {

@@ -9,9 +9,16 @@ const api = axios.create({
   },
 });
 
-// Request interceptor: attach access token from memory (managed by auth store)
+// Request interceptor: attach the in-memory access token (managed by auth).
+// The token lives in memory only (never localStorage) for security.
 api.interceptors.request.use((config) => {
-  // Access token is added by the auth store when available
+  if (typeof window !== "undefined") {
+    const token = window.knowledgeosToken;
+    if (token) {
+      config.headers = config.headers || {};
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
   return config;
 });
 
