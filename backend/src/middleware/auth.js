@@ -47,6 +47,8 @@ function authenticate(req, res, next) {
     email: decoded.email,
     organizationId: decoded.orgId || null,
     role: decoded.role || null,
+    orgName: decoded.orgName || null,
+    orgSlug: decoded.orgSlug || null,
   };
 
   next();
@@ -74,6 +76,8 @@ function optionalAuth(req, res, next) {
         email: decoded.email,
         organizationId: decoded.orgId || null,
         role: decoded.role || null,
+        orgName: decoded.orgName || null,
+        orgSlug: decoded.orgSlug || null,
       };
     }
   }

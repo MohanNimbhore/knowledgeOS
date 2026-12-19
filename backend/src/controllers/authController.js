@@ -150,7 +150,12 @@ async function meController(req, res, next) {
           email: req.user.email,
         },
         organization: req.user.organizationId
-          ? { id: req.user.organizationId, role: req.user.role }
+          ? {
+              id: req.user.organizationId,
+              name: req.user.orgName,
+              slug: req.user.orgSlug,
+              role: req.user.role,
+            }
           : null,
       },
       meta: { requestId: req.requestId },

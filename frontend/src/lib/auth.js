@@ -2,7 +2,7 @@
  * Authentication helpers for the frontend.
  */
 
-import api from "./api";
+const api = require("./api").default;
 
 const TOKEN_KEY = "knowledgeos_access_token";
 

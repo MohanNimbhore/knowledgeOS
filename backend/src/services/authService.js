@@ -70,6 +70,8 @@ async function register(data) {
       email: user.email,
       organizationId: organization.id,
       role: 'owner',
+      orgName: organization.name,
+      orgSlug: organization.slug,
     });
     const refreshToken = await issueRefreshToken(user.id);
 
@@ -127,6 +129,8 @@ async function login(data) {
     email: user.email,
     organizationId: currentOrg ? currentOrg.id : null,
     role: currentOrg ? currentOrg.role : null,
+    orgName: currentOrg ? currentOrg.name : null,
+    orgSlug: currentOrg ? currentOrg.slug : null,
   });
   const refreshToken = await issueRefreshToken(user.id);
 
@@ -181,6 +185,8 @@ async function refresh(refreshToken) {
     email: user.email,
     organizationId: currentOrg ? currentOrg.id : null,
     role: currentOrg ? currentOrg.role : null,
+    orgName: currentOrg ? currentOrg.name : null,
+    orgSlug: currentOrg ? currentOrg.slug : null,
   });
   const newRefreshToken = await issueRefreshToken(user.id);
 

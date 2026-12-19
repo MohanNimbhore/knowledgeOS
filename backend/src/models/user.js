@@ -18,7 +18,9 @@ async function createUser(email, passwordHash, firstName, lastName, client) {
     VALUES ($1, $2, $3, $4)
     RETURNING id, email, first_name, last_name, email_verified, created_at
   `;
-  const res = await (client ? client.query : query)(sql, [email, passwordHash, firstName, lastName]);
+  const res = client
+    ? await client.query(sql, [email, passwordHash, firstName, lastName])
+    : await query(sql, [email, passwordHash, firstName, lastName]);
   return res.rows[0];
 }
 

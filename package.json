@@ -18,6 +18,7 @@
     "db:migrate": "node database/migrations/run-migrations.js",
     "db:seed": "node scripts/seed.js"
   },
+  "type": "module",
   "engines": {
     "node": ">=20.0.0"
   }

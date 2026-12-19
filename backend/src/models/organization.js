@@ -17,7 +17,9 @@ async function createOrganization(name, slug, ownerId, client) {
     VALUES ($1, $2, $3)
     RETURNING id, name, slug, owner_id, created_at
   `;
-  const res = await (client ? client.query : query)(sql, [name, slug, ownerId]);
+  const res = client
+    ? await client.query(sql, [name, slug, ownerId])
+    : await query(sql, [name, slug, ownerId]);
   return res.rows[0];
 }
 
@@ -66,7 +68,9 @@ async function addMember(organizationId, userId, role, client) {
     VALUES ($1, $2, $3)
     RETURNING id, organization_id, user_id, role, created_at
   `;
-  const res = await (client ? client.query : query)(sql, [organizationId, userId, role]);
+  const res = client
+    ? await client.query(sql, [organizationId, userId, role])
+    : await query(sql, [organizationId, userId, role]);
   return res.rows[0];
 }
 

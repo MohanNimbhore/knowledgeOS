@@ -4,9 +4,26 @@
  * Applies SQL migrations from database/migrations/ in order.
  */
 
-import { Pool } from "pg";
+import { createRequire } from "module";
 import { readFileSync, readdirSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+
+// Resolve __dirname equivalent for ES modules
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Create require anchored to backend/package.json so pg and dotenv
+// resolve from backend/node_modules where they are declared dependencies,
+// rather than relying on accidental root-level workspace hoisting.
+const require = createRequire(join(__dirname, "..", "..", "backend", "package.json"));
+
+const dotenv = require("dotenv");
+const { Pool } = require("pg");
+
+// Load backend environment variables (DATABASE_URL, etc.)
+const envPath = join(__dirname, "..", "..", "backend", ".env");
+dotenv.config({ path: envPath });
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
@@ -15,6 +32,24 @@ if (!DATABASE_URL) {
 }
 
 const pool = new Pool({ connectionString: DATABASE_URL });
+
+/**
+ * Resolve the migrations directory path.
+ * @returns {string} Absolute path to the migrations directory
+ */
+export function getMigrationsDir() {
+  return __dirname;
+}
+
+/**
+ * List migration files (SQL only, sorted lexicographically).
+ * @returns {string[]} Sorted array of .sql migration filenames
+ */
+export function listMigrationFiles() {
+  return readdirSync(__dirname)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+}
 
 async function runMigrations() {
   const client = await pool.connect();
@@ -30,18 +65,15 @@ async function runMigrations() {
 
     // Get already-applied migrations
     const { rows: applied } = await client.query("SELECT filename FROM schema_migrations");
-
     const appliedSet = new Set(applied.map((r) => r.filename));
 
-    // List migration files
-    // The SQL files live alongside this runner in database/migrations/.
-    const migrationsDir = __dirname;
-    const files = readdirSync(migrationsDir).sort();
+    // List migration files (SQL only, sorted lexicographically)
+    const files = listMigrationFiles();
 
     for (const file of files) {
       if (appliedSet.has(file)) continue;
 
-      const sql = readFileSync(join(migrationsDir, file), "utf-8");
+      const sql = readFileSync(join(__dirname, file), "utf-8");
       await client.query("BEGIN");
       try {
         await client.query(sql);
@@ -62,7 +94,10 @@ async function runMigrations() {
   }
 }
 
-runMigrations().catch((err) => {
-  console.error("Migration runner failed:", err);
-  process.exit(1);
-});
+// Only run migrations when executed directly, not when imported (e.g. for tests)
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
+  runMigrations().catch((err) => {
+    console.error("Migration runner failed:", err);
+    process.exit(1);
+  });
+}

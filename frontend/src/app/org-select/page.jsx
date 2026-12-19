@@ -20,7 +20,8 @@ export default function OrgSelectPage() {
   const loadOrganizations = async () => {
     try {
       const data = await me();
-      setOrganizations(data.data.organizations || []);
+      const org = data.data.organization;
+      setOrganizations(org ? [org] : []);
     } catch (err) {
       setError(err.response?.data?.error?.message || "Failed to load organizations");
     } finally {

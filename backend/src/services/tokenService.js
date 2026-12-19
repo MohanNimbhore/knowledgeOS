@@ -13,6 +13,8 @@ const { createRefreshToken, findRefreshToken, revokeRefreshToken } = require('..
  * @param {string} user.email - User email
  * @param {string} [user.organizationId] - Current organization UUID
  * @param {string} [user.role] - User role in organization
+ * @param {string} [user.orgName] - Current organization name
+ * @param {string} [user.orgSlug] - Current organization slug
  * @returns {string} Signed JWT access token
  */
 function generateAccessToken(user) {
@@ -26,6 +28,12 @@ function generateAccessToken(user) {
   }
   if (user.role) {
     payload.role = user.role;
+  }
+  if (user.orgName) {
+    payload.orgName = user.orgName;
+  }
+  if (user.orgSlug) {
+    payload.orgSlug = user.orgSlug;
   }
 
   return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
