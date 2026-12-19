@@ -17,10 +17,14 @@ app.set('trust proxy', 1);
 // Security headers
 app.use(helmet());
 
+const allowedOrigin = env.FRONTEND_URL;
+
 // CORS - credentials enabled for refresh-token cookies
 app.use(
   cors({
-    origin: env.FRONTEND_URL,
+    origin: (origin, callback) => {
+      callback(null, origin && origin === allowedOrigin ? origin : false);
+    },
     credentials: true,
   })
 );

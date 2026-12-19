@@ -472,7 +472,11 @@ function parseTopK(topK) {
  */
 function isClientDisconnected(req) {
   if (!req) return false;
-  return Boolean(req.destroyed || req.socket?.destroyed || req.aborted);
+
+  const socketDisconnected = req.socket ? req.socket.destroyed : false;
+  const destroyedBeforeComplete = req.destroyed && !req.complete;
+
+  return Boolean(socketDisconnected || req.aborted || destroyedBeforeComplete);
 }
 
 module.exports = {

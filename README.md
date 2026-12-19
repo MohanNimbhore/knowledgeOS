@@ -88,7 +88,7 @@ knowledgeOS/
   database/
     schema.sql              full reference schema (includes audit_logs, invitations,
                             organization_members.status/viewer, triggers)
-    migrations/             001-008 + run-migrations.js/run-migrations.test.js
+    migrations/             001-009 + run-migrations.js/run-migrations.test.js/run-migrations.integration.test.js
   docs/                     design/roadmap docs (draft/outdated relative to code)
   scripts/seed.js           placeholder only (does not seed data)
   .env.example              environment template (backend/.env and frontend env)
@@ -102,12 +102,13 @@ knowledgeOS/
 | Milestone | Status | Notes |
 |---|---|---|
 | M0 Foundation | Partial | Repo/config/ESLint/build exist. No CI, Turborepo, shared packages, Swagger, or real seed script. |
-| M1 Auth & Organizations | Partial | Register/login/refresh/logout/me, org create/list/switch endpoint/members exist. Org switching is not functional for the client; invitations, email verification, password reset, member-management UI, and org settings are not implemented. Live schema lacks `status`/`viewer`, `audit_logs`, and `invitations`. |
-| M2 Document Management | Partial/blocked | Document CRUD, presigned upload/download, reprocess, filters, and pagination endpoints exist. Upload registration, S3 PUT/POST compatibility, `/documents/processing` internal auth, and document deletion are currently blocked by defects. The UI has a DTO/field-name mismatch and pagination reset bug. |
-| M3 Ingestion/pgvector | Partial | Parser, chunker, embedding, chunk storage, worker, retries, and HNSW index exist. Live end-to-end upload->index was not verified; the processing endpoint is blocked by the internal-auth defect, and the seed data is absent. |
-| M4 RAG Chat | Partial | Retrieval, context builder, citation sanitizer, SSE streaming, conversation persistence, and the chat UI/hook exist. Streaming has a CORS defect; partial persistence on stream interruption/disconnect is not implemented. No RAG evaluation/seed E2E is present. Live OpenAI/pgvector chat was not verified. |
+| M1 Auth & Organizations | Partial | Register/login/refresh/logout/me, org create/list/switch endpoint/members exist. Org switching is not functional for the client; invitations, email verification, password reset, member-management UI, and org settings are not implemented. `schema.sql` includes `status`/`viewer`, `audit_logs`, and `invitations`, but the local `knowledgeos` DB still needs `009`. |
+| M2 Document Management | Partial | Document CRUD, presigned upload/download, reprocess, filters, and pagination endpoints exist. C-01 presign-before-insert/persisted S3 key, C-02 SSE PUT compatibility, and C-04 transactional ownership-scoped delete are implemented and tested; live upload/processing/delete E2E is not exercised. The UI has a DTO/field-name mismatch and pagination reset bug. |
+| M3 Ingestion/pgvector | Partial | Parser, chunker, embedding, chunk storage, worker, retries, and HNSW index exist. C-03 internal ingestion routes/owner triggers and frontend trigger helper are implemented and tested; live end-to-end upload->index and worker/Redis behavior are not verified. Seed data is absent. |
+| M4 RAG Chat | Partial | Retrieval, context builder, citation sanitizer, SSE streaming, conversation persistence, and the chat UI/hook exist. C-05 removes the wildcard/credential SSE CORS override and fixes completed-stream disconnect handling; live OpenAI/pgvector chat and stream interruption behavior are not verified. No RAG evaluation/seed E2E is present. |
 | M4.4 Conversation Persistence | Implemented in part | `conversationService.persistTurn` uses a transaction; backend suites include 11 chat-persistence tests using a fake DB. Live PostgreSQL transactional behavior is not proven by those tests. |
 | M4.5 Chat UI/Streaming | Implemented in part | `use-chat-thread`, SSE client, conversation sidebar/thread, and pages exist. There is a retry-attempt ID bug and a shared rate-limit false-positive risk; the frontend build passes. |
+| M4.5 Audit Remediation | In progress | C-01–C-05 fixes implemented and verified with focused/full suites. C-06 adds `009_reconcile_schema.sql`, schema parity with `schema.sql`, and migration integration tests. Existing databases still need `009`; M4.5 remains not production-ready. |
 | M5 Dashboard/Audit/Polish | Not started | Dashboard is minimal with non-functional quick actions. No audit-log writes/endpoints, no Playwright/E2E, no seed/eval, no final polish/security review. |
 
 ## Setup
@@ -148,9 +149,7 @@ From the repository root:
 npm run db:migrate
 ```
 
-This runs `database/migrations/run-migrations.js`, which loads `backend/.env` and applies `001_initial_schema.sql` through `008_conversations_messages.sql`. Migration `001` is a placeholder that references `database/schema.sql`; the runner does **not** execute `schema.sql`. A database created only by the runner will therefore contain the migration tables but will not include the full `schema.sql` objects: `audit_logs`, `invitations`, `organization_members.status`, the `viewer` role, and the `set_updated_at` triggers. The live local check confirmed PostgreSQL 19.0/pgvector 1.0.0 with 8 migrations applied, no `audit_logs`/`invitations`, no triggers, and `organization_members` limited to owner/admin/member.
-
-For a complete reference schema, apply `database/schema.sql` with `psql` (or reconcile the migrations so a fresh runner produces it). Review migration behavior before using it against any existing or production database. The runner is idempotent by filename and records applied migrations in `schema_migrations`.
+This runs `database/migrations/run-migrations.js`, which loads `backend/.env` and applies `001_initial_schema.sql` through `009_reconcile_schema.sql`. Migration `001` is a placeholder that references `database/schema.sql`; the runner does **not** execute `schema.sql`. Migration `009` reconciles the migration-created schema with the reference: it adds `organization_members.status`/`joined_at`, allows the `viewer` role, creates `invitations` and `audit_logs` with indexes, adds organization role/status indexes, and recreates the `set_updated_at()` triggers. A fresh runner database now matches `schema.sql` catalog-for-catalog (verified in isolated databases, excluding `schema_migrations`). The local `knowledgeos` database still has only `001`–`008` and needs `009`; migration tests used isolated databases and did not modify it.
 
 ### Run
 
@@ -186,24 +185,26 @@ Frontend build (verified: 9/9 routes):
 npm run build:frontend
 ```
 
-The root `npm run build` currently fails because the backend package has no `build` script; the backend is plain JavaScript and has no build step. Use `npm run build:frontend` for the frontend.
+The root `npm run build` runs the frontend build only; the backend is plain JavaScript with no compilation/build step. `npm run verify` runs the frontend build, frontend + backend lint, and the backend test suite as full project validation.
 
-Backend lint (verified: 0 errors, 28 warnings):
+Backend lint (verified: 0 errors, 24 warnings):
 
 ```bash
 npm run lint --workspace=backend
 ```
 
-Frontend lint is problematic: `npm run lint` runs `next lint`, which prompts interactively in this setup and fails non-interactively. A manual flat-config run passes:
+Frontend lint uses the supported ESLint CLI and the existing flat config:
 
 ```bash
-cd frontend
-npx eslint src --config eslint.config.js
+npm run lint --workspace=frontend
+# equivalent: cd frontend && npx eslint src test tests --config eslint.config.js
 ```
 
-The `next.config.js` also emits an invalid top-level `serverActions` warning; it is not a valid Next 14.2.15 option at that location.
+The root `npm run lint` runs frontend and backend lint. Backend warnings remain visible; there are 0 errors. `next lint` is not used because it prompts interactively under the installed Next.js 14.2.15/ESLint 8.57.1 setup.
 
-Backend tests (verified: 333 tests, 11 suites, passing):
+The `next.config.js` also emits an invalid top-level `serverActions` warning; it is not a valid Next 14.2.15 option at that location. It does not fail the build.
+
+Backend tests (verified: 390 tests, 17 suites, passing):
 
 ```bash
 npm test --workspace=backend
@@ -211,13 +212,14 @@ npm test --workspace=backend
 
 These use a fake in-memory DB for conversations/messages and mocked external services. They do not prove live PostgreSQL/pgvector, Redis, S3, or OpenAI behavior.
 
-Migration runner tests (verified: 7/7, using Node's test runner):
+Migration runner tests (verified: 7/7 unit and 5/5 integration, using Node's test runner):
 
 ```bash
 node --test database/migrations/run-migrations.test.js
+node --test database/migrations/run-migrations.integration.test.js
 ```
 
-These cover migration path/list behavior only, not applying migrations or live schema consistency.
+The unit tests cover path/list behavior. The integration tests apply migrations to isolated databases and cover fresh `001`–`009`, rerun/no-reapply, pre-`009` data preservation/default status, `009` idempotence, constraints/triggers, and catalog parity with `schema.sql`. Integration requires `DATABASE_URL` and a PostgreSQL user that can create databases; it skips otherwise.
 
 Frontend tests (verified: 7 tests, passing; there is no `test` script in `frontend/package.json`):
 
@@ -238,33 +240,33 @@ Success envelopes are `{ "data": ..., "meta": { "requestId": ... } }`; collectio
 |---|---|---|
 | Auth | `POST /api/auth/register`, `/login`, `/refresh`, `/logout`; `GET /api/auth/me` | Refresh cookie is HttpOnly; registration sets the cookie path `/api/auth/refresh` while login/refresh/logout use `/`. Rate limited 5/15 min per IP, shared across all three. |
 | Organizations | `POST /api/organizations`, `GET /api/organizations`, `GET /api/organizations/:id/switch`, `GET /api/organizations/:id/members` | Any authenticated user can create/list. Switch does not reissue a token or persist an active org. No update/delete organization, invitation, role-change, or member-removal endpoints are implemented. |
-| Documents | `POST /api/documents`, `GET /api/documents`, `GET/PATCH/DELETE /api/documents/:id`, `GET /api/documents/:id/download-url`, `POST /api/documents/:id/reprocess` | Metadata CRUD/download/reprocess exist. Internal `POST /api/documents/processing`, `/indexed`, `/error` are intended for the worker but are mounted behind the user JWT middleware before the internal-token check. Current upload/ingestion/delete defects apply. |
+| Documents | `POST /api/documents`, `GET /api/documents`, `GET/PATCH/DELETE /api/documents/:id`, `GET /api/documents/:id/download-url`, `POST /api/documents/:id/reprocess` | Metadata CRUD/download/reprocess exist. Internal `POST /api/documents/processing`, `/indexed`, `/error` are mounted before global auth and use the internal service token (C-03); upload presign/SSE and transactional delete are fixed (C-01/C-02/C-04). |
 | Conversations | `POST /api/conversations`, `GET /api/conversations`, `GET/PATCH/DELETE /api/conversations/:id`, `GET /api/conversations/:id/messages` | User/org-scoped; keyset pagination. No `/api/messages` or `/api/messages/:id/sources` routes. |
-| Chat | `POST /api/chat/stream` (SSE; `question`, optional `conversationId`, optional `topK` 1-20) | Not `GET /api/v1/rag/chat/stream`; no non-streaming `/messages` route. The controller writes `Access-Control-Allow-Origin: *` with credentials, overriding the CORS middleware and blocking browser streaming. |
+| Chat | `POST /api/chat/stream` (SSE; `question`, optional `conversationId`, optional `topK` 1-20) | Not `GET /api/v1/rag/chat/stream`; no non-streaming `/messages` route. The controller no longer overrides CORS with wildcard+credentials; the exact-origin CORS middleware applies (C-05). |
 
 Rate limiting: auth 5 requests/15 min per IP (shared by register/login/refresh, counts all requests); chat 30 requests/min per IP. There is no general API limiter. Responses include `X-RateLimit-*` on allowed requests and `Retry-After` on 429.
 
 ## Testing
 
-- Backend: `npm test --workspace=backend` -> 333 tests / 11 suites passing. Coverage is concentrated on auth middleware/token payload, conversation/message persistence with a fake DB, chat persistence, and service/route logic with mocks. `test/helpers/fakeDb.js` explicitly states it is a test double, not PostgreSQL.
-- Migration runner: `node --test database/migrations/run-migrations.test.js` -> 7/7 passing (path/list only).
+- Backend: `npm test --workspace=backend` -> 390 tests / 17 suites passing. Coverage is concentrated on auth middleware/token payload, conversation/message persistence with a fake DB, chat persistence, and service/route logic with mocks. `test/helpers/fakeDb.js` explicitly states it is a test double, not PostgreSQL.
+- Migration runner: `node --test database/migrations/run-migrations.test.js` -> 7/7 passing (path/list). `node --test database/migrations/run-migrations.integration.test.js` -> 5/5 passing when `DATABASE_URL` is available and the PostgreSQL user can create databases; it uses isolated databases and skips otherwise. Coverage includes fresh `001`–`009`, rerun/no-reapply, pre-`009` data preservation with default `status='active'`, `009` idempotence, membership constraints/triggers, and catalog parity with `schema.sql`. An additional check applied `009` to an isolated clone of the local `001`–`008` database and confirmed the existing membership remained with `status='active'`; the clone was dropped.
 - Frontend: `node --test tests/stream-client.test.js tests/merge-conversations.test.js` -> 7 passing (SSE parser and conversation merge; no frontend test script).
-- Build: `npm run build:frontend` -> compiled, 9/9 routes. Root `npm run build` fails because the backend has no build script.
-- Lint: backend 0 errors/28 warnings; frontend manual flat-config ESLint passes, but `next lint` is interactive and the root lint chain fails.
-- Live read-only database check (no writes): PostgreSQL 19.0, pgvector 1.0.0, `vector(1536)`, HNSW index present, 8 migrations recorded, no `audit_logs`/`invitations`, no triggers, `organization_members` lacks `status`/`viewer`, 1 user/1 organization/1 membership, 0 documents/chunks/conversations/messages.
+- Build: `npm run build` -> frontend build, 9/9 routes. `npm run verify` -> build + frontend/backend lint + backend tests (390/17 passing). The backend has no compilation/build step, so root build is frontend-only and `verify` includes backend validation/tests.
+- Lint: root `npm run lint` -> frontend ESLint CLI (`eslint src test tests --config eslint.config.js`) + backend `eslint src`; exit 0 with 0 errors and 24 visible backend warnings. `next lint` is no longer used.
+- Live read-only database check (no writes): PostgreSQL 19.0, pgvector 1.0.0, `vector(1536)`, HNSW index present, 8 migrations recorded, no `audit_logs`/`invitations`, no triggers, `organization_members` lacks `status`/`viewer`, 1 user/1 organization/1 membership, 0 documents/chunks/conversations/messages. `009` is ready but was not applied to this database; migration tests used isolated databases.
 - Not covered: E2E/Playwright, live PostgreSQL/pgvector writes, Redis/BullMQ, S3, OpenAI, document ingestion/retrieval/chat SSE, rate-limit behavior, register cookie path, real middleware import, seed data, and RAG evaluations.
 
 ## Known Limitations and Pending Work
 
-### Critical blockers (current build)
+### Critical blockers and recent fixes
 
-1. **Document upload registration fails:** `registerDocumentUpload` inserts the document before generating/persisting the S3 key, but `documents.s3_key`/`s3_bucket` are NOT NULL with no default. The insert cannot succeed; uploads return an error.
-2. **S3 upload method mismatch:** the backend signs a presigned PUT (`PutObjectCommand`) but returns `key`/`Content-Type` form fields; the frontend uploads with `XMLHttpRequest` POST and FormData. The methods/fields do not match.
-3. **Internal ingestion endpoints are blocked:** `/api/documents/processing`, `/indexed`, and `/error` run under `router.use(authenticate)` before `authenticateInternalService`, so a user JWT is required and an internal-only service token is not sufficient. The frontend calls `/processing` with a user JWT and no internal token, so ingestion cannot start.
-4. **Document delete is broken:** the controller imports `removeDocumentWithOwnership`, which is defined but not exported (the service exports `removeDocument` instead), so `DELETE /api/documents/:id` fails.
-5. **SSE CORS defect:** the chat controller sets `Access-Control-Allow-Origin: *` together with `Access-Control-Allow-Credentials: true`, overriding the CORS middleware. Browsers reject credentialed `*` responses, so cross-origin streaming can fail.
+1. **Document upload registration is fixed (C-01):** `registerDocumentUpload` now presigns S3 before inserting the document and persists `s3_key`/`s3_bucket`; optional `data.id` is supported. Uploads no longer fail on the previous insert-order/NOT NULL defect.
+2. **S3 upload method mismatch is fixed (C-02):** the backend signs a `PutObject` presigned URL with `AES256`; the frontend `upload-to-s3.mjs` performs an XHR PUT with the requested `Content-Type` and SSE header.
+3. **Internal ingestion routes are fixed (C-03):** internal `/processing`, `/indexed`, and `/error` routes are mounted before global user auth and use `authenticateInternalService`; owner/admin/member ingestion triggers and the frontend helper exist.
+4. **Document delete is fixed (C-04):** `deleteDocument` is transactional, ownership-scoped, soft-deletes the document, deletes chunks, and commits before best-effort S3 deletion; the route uses the exported ownership service and returns 403 for viewers/non-members.
+5. **SSE CORS is fixed (C-05):** the chat controller no longer sets wildcard `Access-Control-Allow-Origin` with credentials; the exact-origin CORS callback applies and completed streams are not misclassified as disconnected.
 6. **Organization switching is not functional:** login/refresh always select the first organization; `/api/organizations/:id/switch` does not reissue a token or persist an active org; the org-select page uses `me()` (current org only) and navigates to a nonexistent `/org/[slug]/dashboard`; the root page calls `/api/api/organizations` (double prefix) and falls back; org-create navigates to a nonexistent `/org/[slug]/dashboard`; dashboard quick actions have no handlers.
-7. **Migration/schema drift:** the runner does not apply `schema.sql`; a fresh migration DB lacks `audit_logs`, `invitations`, `organization_members.status`/`viewer`, and updated_at triggers. The live local schema confirms this.
+7. **Migration/schema drift is remediated for fresh databases (C-06):** `009_reconcile_schema.sql` adds `organization_members.status`/`joined_at`, `viewer`, `invitations`, `audit_logs`, indexes, and updated_at triggers; a fresh `001`–`009` database matches `schema.sql` catalog-for-catalog, and pre-`009` data survives with default `status='active'`. The local `knowledgeos` database still has only `001`–`008` and must be migrated with `009`; migration tests used isolated databases.
 8. **Seed script is a placeholder:** `scripts/seed.js` only prints instructions; `npm run db:seed` does not create the Nexora demo data. The live DB happens to contain 1 user/1 organization/1 membership from prior setup, but no documents/chunks/conversations/messages.
 
 ### Incomplete features / pending work
@@ -273,9 +275,9 @@ Rate limiting: auth 5 requests/15 min per IP (shared by register/login/refresh, 
 - Document list pagination resets/reloads incorrectly due to the `cursor`/`loadDocuments` effect dependency; the UI's `DocumentCard` expects snake_case fields (`file_name`, `file_size`, `chunk_count`) while the API returns camelCase, so metadata displays incorrectly. The "Upload your first document" button has no handler.
 - Chat retry after a non-persisted failure overwrites the stored attempt IDs, so retry can leave duplicate messages; stream interruption/disconnect does not persist the user/assistant turn (the design doc calls for partial persistence).
 - Rate limiting is shared and counts successful logins/refreshes/registrations; this can block legitimate clients (the current login 429). It is per-process/memory and resets on restart.
-- No access-token revocation/denylist; logout only revokes the refresh token. Documents/chat routes do not re-check membership/role, so stale tokens can retain access until expiry. The SSE `*` CORS with credentials is invalid; the internal endpoints are effectively unusable as designed; request IDs are client-supplied if present.
+- No access-token revocation/denylist; logout only revokes the refresh token. Documents/chat routes do not re-check membership/role, so stale tokens can retain access until expiry. The SSE wildcard CORS is fixed (C-05), and internal ingestion routes are mounted before global auth (C-03), but request IDs remain client-supplied if present.
 - The frontend `NEXT_PUBLIC_API_URL` consumers disagree about `/api` (see setup); the root `.env.example` says copy to `.env` but the backend loads `backend/.env`; several docs/env vars are unused or undocumented (`JWT_REFRESH_SECRET`, `API_URL`, `NEXT_PUBLIC_APP_NAME`, `RAG_MAX_CONTEXT_TOKENS`).
-- `next.config.js` has an invalid top-level `serverActions` key; the frontend `next lint` script is interactive; root `build`/`lint` chains fail or require manual commands; unused dependencies/imports/warnings remain (e.g., backend LangChain/uuid/pgvector/async-handler/Winston/Pino-style packages, frontend React Query/Zustand/Zod/class-variance-authority/tailwind-merge/clsx/lucide imports are not used by the inspected source; stray `frontend/.scmjs.mjs` duplicates SSE logic; `organizationId` is an unused UploadDropzone prop; `me` is imported but unused in the documents page; `removeDocument` vs `removeDocumentWithOwnership` duplication).
+- `next.config.js` has an invalid top-level `serverActions` key; it emits a non-failing Next.js warning. C-07 moved root build/lint to the frontend build and the supported ESLint CLI, so root `npm run build`, `npm run lint`, and `npm run verify` pass. Unused dependencies/imports/warnings remain (e.g., backend LangChain/uuid/pgvector/async-handler/Winston/Pino-style packages, frontend React Query/Zustand/Zod/class-variance-authority/tailwind-merge/clsx/lucide imports are not used by the inspected source; stray `frontend/.scmjs.mjs` duplicates SSE logic; `organizationId` is an unused UploadDropzone prop; `me` is imported but unused in the documents page; `removeDocument` vs `removeDocumentWithOwnership` duplication).
 - `docs/` are draft/approval-pending and describe planned pnpm/apps/packages/Swagger/LangChain/message_sources/audit/invitations/email-verification/rate-limit policies that differ from the implementation. They need a separate documentation pass.
 
 ## Security Notes
@@ -284,9 +286,9 @@ Rate limiting: auth 5 requests/15 min per IP (shared by register/login/refresh, 
 - The JWT contains org/role claims; sensitive routes should re-check membership/role against the database rather than trusting stale claims. Document/chat routes currently rely on the token's org.
 - The auth rate limiter is per-IP, shared across login/register/refresh, counts all requests, and is in-memory (per process). It is not a distributed or account-based lockout.
 - Cookies are HttpOnly, SameSite=Strict, and Secure in production; the register cookie path differs from the other auth routes. No CSRF token is used; SameSite=Strict is the primary CSRF mitigation.
-- CORS uses `FRONTEND_URL` with credentials for normal routes, but the chat controller overrides it with `*` plus credentials. The internal service token comparison is not constant-time. The app trusts one proxy hop (`trust proxy 1`); ensure a correctly configured reverse proxy and direct exposure restrictions.
+- CORS uses `FRONTEND_URL` with credentials for normal routes; the chat stream now uses the same exact-origin middleware instead of wildcard+credentials (C-05). The internal service token comparison is not constant-time. The app trusts one proxy hop (`trust proxy 1`); ensure a correctly configured reverse proxy and direct exposure restrictions.
 - Uploads are limited by MIME/size and server-side validation, but there is no malware scan, content-type sniffing beyond the parser, or encryption-key management documentation. S3 presigned URLs are temporary; download URLs are bearer-like.
-- There is no audit logging, account lockout beyond the IP limiter, email verification, or MFA. Backups/DR and secret rotation procedures are not documented.
+- The application does not write audit-log entries (the `audit_logs` table exists in `schema.sql` and migration `009`); there is also no account lockout beyond the IP limiter, email verification, or MFA. Backups/DR and secret rotation procedures are not documented.
 
 ## Documentation Status
 

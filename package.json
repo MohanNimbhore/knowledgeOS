@@ -11,10 +11,10 @@
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev:backend": "npm run dev --workspace=backend",
     "build:frontend": "npm run build --workspace=frontend",
-    "build:backend": "npm run build --workspace=backend",
-    "build": "npm run build:frontend && npm run build:backend",
+    "build": "npm run build:frontend",
     "start": "npm run start --workspace=backend",
     "lint": "npm run lint --workspace=frontend && npm run lint --workspace=backend",
+    "verify": "npm run build && npm run lint && npm run test --workspace=backend",
     "db:migrate": "node database/migrations/run-migrations.js",
     "db:seed": "node scripts/seed.js"
   },

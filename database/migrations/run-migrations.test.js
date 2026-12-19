@@ -57,6 +57,7 @@ describe("run-migrations", () => {
         "006_documents.sql",
         "007_document_chunks.sql",
         "008_conversations_messages.sql",
+        "009_reconcile_schema.sql",
       ];
       assert.deepStrictEqual(files, expected);
     });

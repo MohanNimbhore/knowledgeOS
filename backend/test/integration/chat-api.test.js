@@ -537,11 +537,31 @@ describe('M4.3 AI Chat API + Streaming', () => {
       expect(isClientDisconnected({ aborted: true })).toBe(true);
     });
 
-    test('should return false when all flags are false/undefined', () => {
+test('should return false when all flags are false/undefined', () => {
       expect(isClientDisconnected({})).toBe(false);
       expect(isClientDisconnected({ destroyed: false })).toBe(false);
       expect(isClientDisconnected({ socket: { destroyed: false } })).toBe(false);
+      expect(isClientDisconnected({ destroyed: false, socket: { destroyed: false } })).toBe(false);
       expect(isClientDisconnected({ aborted: false })).toBe(false);
+    });
+
+    test('should not treat a completed request as disconnected while streaming', () => {
+      expect(
+        isClientDisconnected({
+          destroyed: true,
+          complete: true,
+          socket: { destroyed: false },
+        })
+      ).toBe(false);
+    });
+
+    test('should detect socket destruction', () => {
+      expect(
+        isClientDisconnected({
+          socket: { destroyed: true },
+          complete: true,
+        })
+      ).toBe(true);
     });
   });
 
