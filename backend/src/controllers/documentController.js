@@ -6,12 +6,14 @@ const {
   registerDocumentUpload,
   getDocumentDownloadUrl,
   removeDocumentWithOwnership,
-  markProcessing,
-  markIndexed,
-  markError,
+  requestIngestion,
+  startIngestionForInternal,
+  markIndexedForInternal,
+  markErrorForInternal,
 } = require('../services/documentService');
 const {
   getDocumentById,
+  listDocuments,
   updateDocument,
 } = require('../models/document');
 const { enqueueIngestionJob } = require('../jobs/documentIngestionProducer');
@@ -70,10 +72,9 @@ async function uploadController(req, res, next) {
  */
 async function listController(req, res, next) {
   try {
-    const { DocumentModel } = require('../models/document');
     const { status, category, limit, cursor } = req.query;
 
-    const result = await DocumentModel.listDocuments({
+    const result = await listDocuments({
       organizationId: req.user.organizationId,
       status,
       category,
@@ -186,7 +187,7 @@ async function updateController(req, res, next) {
 
 /**
  * DELETE /api/documents/:id
- * Soft-delete a document.
+ * Soft-delete a document and remove its chunks.
  */
 async function deleteController(req, res, next) {
   try {
@@ -262,44 +263,46 @@ async function reprocessController(req, res, next) {
 }
 
 /**
- * Internal: mark document processing and enqueue ingestion job (called by S3 event handler).
- * If the ingestion job cannot be enqueued (Redis unavailable), the document is marked
- * as errored and a 503 is returned. The document is never falsely reported as queued.
+ * POST /api/documents/:id/process
+ * User-authenticated trigger to mark a document processing and enqueue ingestion.
+ * Requires membership and ownership (or owner/admin role) in the document's org.
+ */
+async function processDocumentController(req, res, next) {
+  try {
+    const result = await requestIngestion(
+      req.params.id,
+      req.user.organizationId,
+      req.user.id,
+      req.user.role
+    );
+
+    res.status(202).json({
+      data: {
+        documentId: req.params.id,
+        status: 'processing',
+        jobId: result.jobId,
+      },
+      meta: { requestId: req.requestId },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Internal: mark document processing and enqueue ingestion job.
+ * Authenticated by the internal service token; organization scope comes from
+ * the request body when provided, otherwise the document's stored organization.
+ * If the ingestion job cannot be enqueued (Redis unavailable), the document is
+ * marked as errored and a 503 is returned.
  */
 async function setProcessingController(req, res, next) {
   try {
-    const { documentId } = req.body;
-
-    // Mark document as processing with status validation
-    const document = await markProcessing(documentId, req.user.organizationId);
-
-    if (!document) {
-      return res.status(404).json({
-        error: { code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' },
-      });
-    }
-
-    // Enqueue ingestion job. If this fails, revert to error state.
-    try {
-      await enqueueIngestionJob(documentId, {
-        organizationId: req.user.organizationId,
-        ownerId: req.user.id,
-      });
-    } catch (enqueueErr) {
-      // Revert document status to error since we couldn't queue the job
-      await markError(documentId, req.user.organizationId);
-
-      return res.status(503).json({
-        error: {
-          code: 'INGESTION_QUEUE_UNAVAILABLE',
-          message:
-            'Document marked as processing but ingestion job could not be queued. Redis may be unavailable.',
-        },
-      });
-    }
+    const { documentId, organizationId } = req.body;
+    const result = await startIngestionForInternal(documentId, organizationId);
 
     res.status(200).json({
-      data: { documentId, status: 'processing' },
+      data: { documentId, status: 'processing', jobId: result.jobId },
       meta: { requestId: req.requestId },
     });
   } catch (err) {
@@ -312,15 +315,19 @@ async function setProcessingController(req, res, next) {
  */
 async function setIndexedController(req, res, next) {
   try {
-    const { documentId, chunkCount } = req.body;
-    const document = await markIndexed(
+    const { documentId, organizationId, chunkCount } = req.body;
+    const document = await markIndexedForInternal(
       documentId,
-      req.user.organizationId,
+      organizationId,
       chunkCount ? parseInt(chunkCount, 10) : 0
     );
 
     res.status(200).json({
-      data: { documentId, status: 'indexed', chunkCount },
+      data: {
+        documentId,
+        status: 'indexed',
+        chunkCount: document.chunk_count,
+      },
       meta: { requestId: req.requestId },
     });
   } catch (err) {
@@ -333,8 +340,8 @@ async function setIndexedController(req, res, next) {
  */
 async function setErrorController(req, res, next) {
   try {
-    const { documentId } = req.body;
-    const document = await markError(documentId, req.user.organizationId);
+    const { documentId, organizationId } = req.body;
+    await markErrorForInternal(documentId, organizationId);
 
     res.status(200).json({
       data: { documentId, status: 'error' },
@@ -353,6 +360,7 @@ module.exports = {
   deleteController,
   downloadUrlController,
   reprocessController,
+  processDocumentController,
   setProcessingController,
   setIndexedController,
   setErrorController,

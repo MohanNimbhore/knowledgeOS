@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import api from "@/lib/api";
+import { buildS3UploadHeaders, uploadFileToS3 } from "@/lib/upload-to-s3.mjs";
+import { triggerDocumentIngestion } from "@/lib/trigger-ingestion.mjs";
 
 /**
  * UploadDropzone component.
@@ -80,45 +82,20 @@ export default function UploadDropzone({ organizationId, onUploadComplete }) {
       const { document, uploadUrl, uploadFields } = registerResponse.data.data;
       setStage("uploading");
 
-      // Step 2: Upload directly to S3 with real progress tracking via XMLHttpRequest
-      await new Promise((resolve, reject) => {
-        const formData = new FormData();
-        formData.append("key", uploadFields.key);
-        formData.append("Content-Type", uploadFields["Content-Type"]);
-        formData.append("file", file);
-
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", uploadUrl, true);
-
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) {
-            const percent = Math.round((event.loaded / event.total) * 100);
-            setProgress(percent);
-          }
-        };
-
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve();
-          } else {
-            reject(new Error(`S3 upload failed with status ${xhr.status}`));
-          }
-        };
-
-        xhr.onerror = () => {
-          reject(new Error("S3 upload failed"));
-        };
-
-        xhr.send(formData);
+      // Step 2: Upload directly to S3 with progress tracking via XMLHttpRequest
+      const headers = buildS3UploadHeaders({ file, uploadFields });
+      await uploadFileToS3({
+        file,
+        uploadUrl,
+        headers,
+        onProgress: setProgress,
       });
 
       setStage("indexing");
       setProgress(100);
 
-      // Step 3: Notify backend that upload is complete (mark as processing)
-      await api.post("/documents/processing", {
-        documentId: document.id,
-      });
+      // Step 3: Notify the backend that upload is complete (mark as processing)
+      await triggerDocumentIngestion(api, document.id);
 
       setStage("complete");
       onUploadComplete(document);

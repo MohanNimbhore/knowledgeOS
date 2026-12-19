@@ -3,12 +3,13 @@
  * All queries are organization-scoped for multi-tenant isolation.
  */
 
-const { query } = require('../config/db');
+const { query, getClient } = require('../config/db');
 const { AppError } = require('../middleware/errorHandler');
 
 /**
  * Create a new document record.
  * @param {Object} data - Document data
+ * @param {string} [data.id] - Optional client-generated document UUID
  * @param {string} data.organizationId - Organization UUID
  * @param {string} data.ownerId - Owner user UUID
  * @param {string} data.title - Document title
@@ -22,17 +23,23 @@ const { AppError } = require('../middleware/errorHandler');
  * @returns {Promise<Object>} Created document record
  */
 async function createDocument(data) {
-  const sql = `
-    INSERT INTO documents (
-      organization_id, owner_id, title, s3_key, s3_bucket,
-      file_name, file_size, mime_type, category, description, status
-    )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'uploading')
-    RETURNING id, organization_id, owner_id, title, s3_key, s3_bucket,
-              file_name, file_size, mime_type, status, category,
-              description, chunk_count, created_at, updated_at
-  `;
-  const res = await query(sql, [
+  const hasId = data.id !== undefined && data.id !== null;
+  const columns = [
+    ...(hasId ? ['id'] : []),
+    'organization_id',
+    'owner_id',
+    'title',
+    's3_key',
+    's3_bucket',
+    'file_name',
+    'file_size',
+    'mime_type',
+    'category',
+    'description',
+    'status',
+  ];
+  const values = [
+    ...(hasId ? [data.id] : []),
     data.organizationId,
     data.ownerId,
     data.title,
@@ -43,7 +50,16 @@ async function createDocument(data) {
     data.mimeType,
     data.category || null,
     data.description || null,
-  ]);
+  ];
+  const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
+  const sql = `
+    INSERT INTO documents (${columns.join(', ')})
+    VALUES (${placeholders}, 'uploading')
+    RETURNING id, organization_id, owner_id, title, s3_key, s3_bucket,
+              file_name, file_size, mime_type, status, category,
+              description, chunk_count, created_at, updated_at
+  `;
+  const res = await query(sql, values);
   return res.rows[0];
 }
 
@@ -62,6 +78,26 @@ async function getDocumentById(id, organizationId) {
     WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL
   `;
   const res = await query(sql, [id, organizationId]);
+  return res.rows[0] || null;
+}
+
+/**
+ * Internal-only document lookup by ID without an organization filter.
+ * Used exclusively by internal-service endpoints after the shared-token
+ * middleware has authenticated the request. Operations are still scoped to
+ * the document's stored organization/owner.
+ * @param {string} id - Document UUID
+ * @returns {Promise<Object|null>} Document record or null
+ */
+async function getDocumentByIdAnyOrganization(id) {
+  const sql = `
+    SELECT id, organization_id, owner_id, title, description, s3_key, s3_bucket,
+           file_name, file_size, mime_type, status, category, metadata,
+           chunk_count, created_at, updated_at
+    FROM documents
+    WHERE id = $1 AND deleted_at IS NULL
+  `;
+  const res = await query(sql, [id]);
   return res.rows[0] || null;
 }
 
@@ -168,8 +204,10 @@ async function updateDocument(id, organizationId, updates, userId, userRole) {
 }
 
 /**
- * Soft-delete a document with ownership enforcement.
+ * Soft-delete a document with ownership enforcement and remove its chunks.
  * Members can only delete their own documents; owners and admins can delete any document in the org.
+ * The document soft delete and chunk deletion run in one transaction so related
+ * rows cannot be left behind if either statement fails.
  * @param {string} id - Document UUID
  * @param {string} organizationId - Organization UUID
  * @param {string} [userId] - User UUID (required for ownership check)
@@ -190,14 +228,39 @@ async function deleteDocument(id, organizationId, userId, userRole) {
     paramIndex++;
   }
 
-  const sql = `
-    UPDATE documents
-    SET deleted_at = now(), updated_at = now()
-    WHERE id = $1 AND organization_id = $2 ${ownershipClause} AND deleted_at IS NULL
-    RETURNING id
-  `;
-  const res = await query(sql, values);
-  return res.rowCount > 0;
+  const client = await getClient();
+
+  try {
+    await client.query('BEGIN');
+
+    const res = await client.query(
+      `
+        UPDATE documents
+        SET deleted_at = now(), updated_at = now()
+        WHERE id = $1 AND organization_id = $2 ${ownershipClause} AND deleted_at IS NULL
+        RETURNING id
+      `,
+      values
+    );
+
+    if (res.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+
+    await client.query(
+      'DELETE FROM document_chunks WHERE document_id = $1 AND organization_id = $2',
+      [id, organizationId]
+    );
+
+    await client.query('COMMIT');
+    return true;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Valid status transitions for the document processing lifecycle
@@ -265,6 +328,7 @@ async function updateStatus(id, organizationId, status, chunkCount, currentStatu
 module.exports = {
   createDocument,
   getDocumentById,
+  getDocumentByIdAnyOrganization,
   listDocuments,
   updateDocument,
   deleteDocument,

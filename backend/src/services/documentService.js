@@ -3,15 +3,18 @@
  * Handles S3 presigned URLs, file validation, and processing status transitions.
  */
 
+const { randomUUID } = require('crypto');
 const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const {
   createDocument,
   getDocumentById,
+  getDocumentByIdAnyOrganization,
   updateStatus,
   deleteDocument,
   validateStatusTransition,
 } = require('../models/document');
+const { enqueueIngestionJob } = require('../jobs/documentIngestionProducer');
 const { env } = require('../config/env');
 const { AppError } = require('../middleware/errorHandler');
 
@@ -33,6 +36,26 @@ const s3Client = new S3Client({
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
   },
 });
+
+/**
+ * Ensure required S3 configuration is present before signing a request.
+ * @throws {AppError} If required S3 settings are missing
+ */
+function assertS3Configuration() {
+  const missing = [];
+  if (!env.AWS_REGION) missing.push('AWS_REGION');
+  if (!env.AWS_ACCESS_KEY_ID) missing.push('AWS_ACCESS_KEY_ID');
+  if (!env.AWS_SECRET_ACCESS_KEY) missing.push('AWS_SECRET_ACCESS_KEY');
+  if (!env.S3_BUCKET || !env.S3_BUCKET.trim()) missing.push('S3_BUCKET');
+
+  if (missing.length > 0) {
+    throw new AppError(
+      `S3 configuration is missing: ${missing.join(', ')}`,
+      500,
+      'S3_CONFIGURATION_MISSING'
+    );
+  }
+}
 
 /**
  * Validate file upload parameters.
@@ -72,10 +95,11 @@ function validateFileUpload({ fileName, mimeType, fileSize }) {
  * @param {string} params.fileName - Original file name
  * @param {string} params.mimeType - MIME type
  * @param {number} params.fileSize - File size in bytes
- * @returns {Promise<Object>} { uploadUrl, uploadFields, s3Key }
+ * @returns {Promise<Object>} { uploadUrl, uploadFields, s3Key, s3Bucket }
  */
 async function getPresignedUploadUrl({ organizationId, documentId, fileName, mimeType, fileSize }) {
   validateFileUpload({ fileName, mimeType, fileSize });
+  assertS3Configuration();
 
   const s3Key = `uploads/${organizationId}/${documentId}/${fileName}`;
 
@@ -96,8 +120,10 @@ async function getPresignedUploadUrl({ organizationId, documentId, fileName, mim
     uploadFields: {
       key: s3Key,
       'Content-Type': mimeType,
+      'x-amz-server-side-encryption': 'AES256',
     },
     s3Key,
+    s3Bucket: env.S3_BUCKET,
   };
 }
 
@@ -134,10 +160,23 @@ async function getPresignedDownloadUrl({ s3Key, responseContentDisposition }) {
  * @returns {Promise<Object>} { document, uploadUrl, uploadFields }
  */
 async function registerDocumentUpload(data) {
+  const documentId = randomUUID();
+
+  const { uploadUrl, uploadFields, s3Key, s3Bucket } = await getPresignedUploadUrl({
+    organizationId: data.organizationId,
+    documentId,
+    fileName: data.fileName,
+    mimeType: data.mimeType,
+    fileSize: data.fileSize,
+  });
+
   const document = await createDocument({
+    id: documentId,
     organizationId: data.organizationId,
     ownerId: data.ownerId,
     title: data.title,
+    s3Key,
+    s3Bucket,
     fileName: data.fileName,
     mimeType: data.mimeType,
     fileSize: data.fileSize,
@@ -145,22 +184,10 @@ async function registerDocumentUpload(data) {
     description: data.description,
   });
 
-  const { uploadUrl, uploadFields, s3Key } = await getPresignedUploadUrl({
-    organizationId: data.organizationId,
-    documentId: document.id,
-    fileName: data.fileName,
-    mimeType: data.mimeType,
-    fileSize: data.fileSize,
-  });
-
-  // Update the document with the S3 key
   await updateStatus(document.id, data.organizationId, 'uploading');
 
   return {
-    document: {
-      ...document,
-      s3_key: s3Key,
-    },
+    document,
     uploadUrl,
     uploadFields,
   };
@@ -271,6 +298,123 @@ async function markError(documentId, organizationId) {
 }
 
 /**
+ * Resolve a document for an internal request, optionally scoped to an org.
+ * When org is omitted, the document's stored organization is used for the
+ * subsequent scoped operation. Internal callers are trusted via the shared
+ * service token; user requests always pass their org and ownership check.
+ * @param {string} documentId - Document UUID
+ * @param {string} [organizationId] - Optional organization UUID
+ * @returns {Promise<Object|null>} Document record or null
+ */
+async function getInternalDocument(documentId, organizationId) {
+  if (organizationId) {
+    return getDocumentById(documentId, organizationId);
+  }
+  return getDocumentByIdAnyOrganization(documentId);
+}
+
+/**
+ * Mark a document processing and enqueue its ingestion job.
+ * Reverts to error if the job cannot be enqueued.
+ * @param {string} documentId - Document UUID
+ * @param {string} organizationId - Organization UUID
+ * @returns {Promise<Object>} Processing document and job ID
+ */
+async function startIngestion(documentId, organizationId) {
+  const document = await markProcessing(documentId, organizationId);
+  if (!document) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+
+  try {
+    const job = await enqueueIngestionJob(documentId, {
+      organizationId,
+      ownerId: document.owner_id,
+    });
+    return { document, jobId: job.id };
+  } catch (_err) {
+    await markError(documentId, organizationId);
+    throw new AppError(
+      'Ingestion queue unavailable',
+      503,
+      'INGESTION_QUEUE_UNAVAILABLE'
+    );
+  }
+}
+
+/**
+ * Start ingestion for an authenticated user after ownership/org checks.
+ * @param {string} documentId - Document UUID
+ * @param {string} organizationId - User's organization UUID
+ * @param {string} userId - Authenticated user UUID
+ * @param {string} userRole - Verified organization role
+ * @returns {Promise<Object>} Processing document and job ID
+ */
+async function requestIngestion(documentId, organizationId, userId, userRole) {
+  const document = await getDocumentById(documentId, organizationId);
+  if (!document) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+
+  if (
+    document.owner_id !== userId &&
+    userRole !== 'owner' &&
+    userRole !== 'admin'
+  ) {
+    throw new AppError(
+      'Insufficient permissions',
+      403,
+      'INSUFFICIENT_PERMISSIONS'
+    );
+  }
+
+  return startIngestion(documentId, organizationId);
+}
+
+/**
+ * Start ingestion for an internal service request.
+ * @param {string} documentId - Document UUID
+ * @param {string} [organizationId] - Optional org scope
+ * @returns {Promise<Object>} Processing document and job ID
+ */
+async function startIngestionForInternal(documentId, organizationId) {
+  const document = await getInternalDocument(documentId, organizationId);
+  if (!document) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+  return startIngestion(documentId, document.organization_id);
+}
+
+/**
+ * Mark an internal document indexed using its stored org scope.
+ * @param {string} documentId - Document UUID
+ * @param {string} [organizationId] - Optional org scope
+ * @param {number} chunkCount - Chunk count
+ * @returns {Promise<Object>} Updated document
+ */
+async function markIndexedForInternal(documentId, organizationId, chunkCount) {
+  const document = await getInternalDocument(documentId, organizationId);
+  if (!document) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+  return markIndexed(documentId, document.organization_id, chunkCount);
+}
+
+/**
+ * Mark an internal document errored using its stored org scope.
+ * @param {string} documentId - Document UUID
+ * @param {string} [organizationId] - Optional org scope
+ * @returns {Promise<Object>} Updated document
+ */
+async function markErrorForInternal(documentId, organizationId) {
+  const document = await getInternalDocument(documentId, organizationId);
+  if (!document) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+  return markError(documentId, document.organization_id);
+}
+
+/**
  * Reprocess a failed document (re-enqueue ingestion).
  * @param {string} documentId - Document UUID
  * @param {string} organizationId - Organization UUID
@@ -371,6 +515,10 @@ async function removeDocument(documentId, organizationId) {
 
 /**
  * Delete a document with ownership enforcement and remove its S3 object.
+ * The database soft delete and chunk deletion are atomic in deleteDocument;
+ * the S3 object is removed after the database commit so an unauthorized or
+ * concurrent deletion cannot remove storage. S3 removal remains best-effort
+ * and logged, matching the existing deletion behavior.
  * @param {string} documentId - Document UUID
  * @param {string} organizationId - Organization UUID
  * @param {string} userId - User UUID
@@ -383,7 +531,16 @@ async function removeDocumentWithOwnership(documentId, organizationId, userId, u
     return false;
   }
 
-  // Remove the S3 object
+  const deleted = await deleteDocument(
+    documentId,
+    organizationId,
+    userId,
+    userRole
+  );
+  if (!deleted) {
+    return false;
+  }
+
   try {
     const deleteCommand = new DeleteObjectCommand({
       Bucket: document.s3_bucket,
@@ -391,11 +548,10 @@ async function removeDocumentWithOwnership(documentId, organizationId, userId, u
     });
     await s3Client.send(deleteCommand);
   } catch (s3Err) {
-    console.error('S3 delete failed (continuing with DB soft-delete):', s3Err.message);
+    console.error('S3 delete failed (continuing after DB soft-delete):', s3Err.message);
   }
 
-  const deleted = await deleteDocument(documentId, organizationId, userId, userRole);
-  return deleted;
+  return true;
 }
 
 module.exports = {
@@ -406,9 +562,14 @@ module.exports = {
   markProcessing,
   markIndexed,
   markError,
+  requestIngestion,
+  startIngestionForInternal,
+  markIndexedForInternal,
+  markErrorForInternal,
   reprocessDocument,
   getDocumentDownloadUrl,
   removeDocument,
+  removeDocumentWithOwnership,
   ALLOWED_MIME_TYPES,
   MAX_FILE_SIZE,
 };
