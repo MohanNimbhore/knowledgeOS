@@ -8,6 +8,7 @@
     "start:api": "node src/server.js",
     "start:worker": "node src/jobs/documentIngestionWorker.js",
     "lint": "eslint src",
+    "seed": "node scripts/seed.js",
     "test": "jest --testPathPatterns='test/' --no-coverage"
   },
   "dependencies": {

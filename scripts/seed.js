@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-/**
- * Seed script placeholder for KnowledgeOS
- * Populates the database with Nexora Technologies demo data.
- * Run only in development/test environments.
- */
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-console.log("KnowledgeOS Seed Script");
-console.log("========================");
-console.log("This script will seed the database with Nexora Technologies demo data.");
-console.log("To run: npm run db:seed");
-console.log("Note: Seeding requires the database to be migrated first.");
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const backendScript = join(currentDir, '..', 'backend', 'scripts', 'seed.js');
+const result = spawnSync(process.execPath, [backendScript], { stdio: 'inherit' });
+
+if (result.error) {
+  console.error(`Failed to start seed script: ${result.error.message}`);
+  process.exit(1);
+}
+
+process.exit(result.status ?? 1);
