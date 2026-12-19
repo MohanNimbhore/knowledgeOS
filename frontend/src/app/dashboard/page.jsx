@@ -8,7 +8,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { me } from "@/lib/auth";
+import { me, refresh } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,10 @@ export default function DashboardPage() {
 
   const loadProfile = async () => {
     try {
+      // Restore access token from HttpOnly refresh cookie if not in memory
+      if (typeof window !== "undefined" && !window.knowledgeosToken) {
+        await refresh();
+      }
       const data = await me();
       setProfile(data.data);
     } catch (err) {

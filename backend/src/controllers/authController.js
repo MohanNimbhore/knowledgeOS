@@ -51,7 +51,7 @@ async function loginController(req, res, next) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      path: '/api/auth/refresh',
+      path: '/',
     });
 
     const { refreshToken: _rt, ...response } = result;
@@ -89,7 +89,7 @@ async function refreshController(req, res, next) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      path: '/api/auth/refresh',
+      path: '/',
     });
 
     const { refreshToken: _rt, ...response } = result;
@@ -100,7 +100,7 @@ async function refreshController(req, res, next) {
     });
   } catch (err) {
     // Clear cookie on error
-    res.clearCookie('refreshToken', { path: '/api/auth/refresh' });
+    res.clearCookie('refreshToken', { path: '/' });
     next(err);
   }
 }
@@ -118,7 +118,7 @@ async function logoutController(req, res, next) {
     await logout(refreshToken);
 
     // Clear cookie
-    res.clearCookie('refreshToken', { path: '/api/auth/refresh' });
+    res.clearCookie('refreshToken', { path: '/' });
 
     res.status(200).json({
       data: { message: 'Logged out successfully' },
