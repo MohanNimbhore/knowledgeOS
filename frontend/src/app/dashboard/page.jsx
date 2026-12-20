@@ -123,7 +123,7 @@ export default function DashboardPage() {
               <p className="text-sm text-muted-foreground mb-4">
                 Add knowledge files to your organization
               </p>
-              <Button variant="outline" className="w-full">
+              <Button variant="outline" className="w-full" onClick={() => org && router.push(`/org/${org.slug}/documents`)}>
                 Upload
               </Button>
             </Card>
@@ -132,7 +132,7 @@ export default function DashboardPage() {
               <p className="text-sm text-muted-foreground mb-4">
                 Query your knowledge base with citations
               </p>
-              <Button variant="outline" className="w-full">
+              <Button variant="outline" className="w-full" onClick={() => org && router.push(`/org/${org.slug}/chat`)}>
                 Start chat
               </Button>
             </Card>
@@ -141,7 +141,7 @@ export default function DashboardPage() {
               <p className="text-sm text-muted-foreground mb-4">
                 Invite team members to your org
               </p>
-              <Button variant="outline" className="w-full">
+              <Button variant="outline" className="w-full" onClick={() => router.push("/org-select")} disabled={!org}>
                 Manage
               </Button>
             </Card>

@@ -49,6 +49,7 @@ async function getUserOrganizations(userId) {
     FROM organizations o
     INNER JOIN organization_members om ON om.organization_id = o.id
     WHERE om.user_id = $1 AND o.deleted_at IS NULL
+      AND om.status = 'active'
     ORDER BY o.created_at DESC
   `;
   const res = await query(sql, [userId]);
@@ -86,6 +87,7 @@ async function getMembers(organizationId) {
     FROM organization_members om
     INNER JOIN users u ON u.id = om.user_id
     WHERE om.organization_id = $1 AND u.deleted_at IS NULL
+      AND om.status = 'active'
     ORDER BY om.created_at ASC
   `;
   const res = await query(sql, [organizationId]);
@@ -103,6 +105,7 @@ async function getUserRole(userId, organizationId) {
     SELECT role
     FROM organization_members
     WHERE user_id = $1 AND organization_id = $2
+      AND status = 'active'
   `;
   const res = await query(sql, [userId, organizationId]);
   return res.rows[0] ? res.rows[0].role : null;

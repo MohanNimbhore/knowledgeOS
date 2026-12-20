@@ -9,7 +9,10 @@ const {
   getMembers,
   findOrganizationById,
   isMember,
+  getUserRole,
 } = require('../models/organization');
+const { selectOrganization } = require('../services/authService');
+const { getCookieOptions } = require('../lib/cookieConfig');
 
 /**
  * POST /api/organizations
@@ -76,6 +79,7 @@ async function switchOrganizationController(req, res, next) {
   try {
     const { id } = req.params;
     const userId = req.user.id;
+    const oldRefreshToken = req.cookies.refreshToken || null;
 
     const isOrgMember = await isMember(userId, id);
     if (!isOrgMember) {
@@ -91,18 +95,23 @@ async function switchOrganizationController(req, res, next) {
       });
     }
 
-    const role = await (async () => {
-      const { getUserRole } = require('../models/organization');
-      return getUserRole(userId, id);
-    })();
+    const role = await getUserRole(userId, id);
+    if (!role) {
+      return res.status(403).json({
+        error: { code: 'NOT_MEMBER', message: 'Not a member of this organization' },
+      });
+    }
+
+    // Reissue tokens with the selected organization context (rotation)
+    const result = await selectOrganization(userId, id, oldRefreshToken);
+
+    // Set new refresh token as HttpOnly cookie
+    res.cookie('refreshToken', result.refreshToken, getCookieOptions());
+
+    const { refreshToken: _rt, ...response } = result;
 
     res.status(200).json({
-      data: {
-        id: organization.id,
-        name: organization.name,
-        slug: organization.slug,
-        role,
-      },
+      data: response,
       meta: { requestId: req.requestId },
     });
   } catch (err) {

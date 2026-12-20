@@ -8,6 +8,7 @@ const { requestIdMiddleware } = require('./middleware/requestId');
 const apiRouter = require('./routes/index');
 const healthRouter = require('./routes/health');
 const { logger } = require('./lib/logger');
+const { csrfProtection, setCsrfToken } = require('./middleware/csrf');
 
 const app = express();
 
@@ -19,13 +20,40 @@ app.use(helmet());
 
 const allowedOrigin = env.FRONTEND_URL;
 
-// CORS - credentials enabled for refresh-token cookies
+// Build explicit CORS origin allowlist from configuration
+function buildAllowedOrigins() {
+  const origins = new Set();
+  if (allowedOrigin) {
+    origins.add(allowedOrigin);
+  }
+  // Always allow localhost for development
+  if (process.env.NODE_ENV !== 'production') {
+    origins.add('http://localhost:3000');
+    origins.add('http://127.0.0.1:3000');
+  }
+  return origins;
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
+// CORS - credentials enabled for refresh-token cookies.
+// Never use wildcard origin with credentials.
 app.use(
   cors({
     origin: (origin, callback) => {
-      callback(null, origin && origin === allowedOrigin ? origin : false);
+      // Allow requests with no origin (e.g., curl, mobile apps)
+      if (!origin) {
+        return callback(null, true);
+      }
+      if (allowedOrigins.has(origin)) {
+        return callback(null, origin);
+      }
+      // Reject untrusted origins without permissive headers
+      return callback(null, false);
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-XSRF-TOKEN', 'X-Request-Id'],
   })
 );
 
@@ -44,9 +72,11 @@ app.use((req, _res, next) => {
   next();
 });
 
-// API routes
+// CSRF protection for state-changing API methods
+app.use('/api', csrfProtection());
+
+// API routes - mounted once under /api to avoid duplicate route registration
 app.use('/api', apiRouter);
-app.use('/api/v1', apiRouter);
 app.use('/health', healthRouter);
 
 // 404 handler

@@ -167,6 +167,7 @@ describe('requestIngestion authorization', () => {
 describe('internal ingestion trigger organization scope', () => {
   it('uses the provided organization for an internal trigger', async () => {
     getDocumentById.mockResolvedValue(OTHER_ORG_DOC);
+    getDocumentByIdAnyOrganization.mockResolvedValue(OTHER_ORG_DOC);
 
     const result = await startIngestionForInternal(OTHER_ORG_DOC.id, 'org-2');
 

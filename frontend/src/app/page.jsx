@@ -11,11 +11,13 @@ export default function HomePage() {
   useEffect(() => {
     let mounted = true;
     const loadOrganization = async () => {
-      const response = await api.get("/api/organizations").catch(() => null);
+      const response = await api.get("/organizations").catch(() => null);
       const organizations = response?.data?.data || [];
-      if (mounted && organizations.length > 0) {
+      if (mounted && organizations.length === 1) {
         setOrgSlug(organizations[0].slug);
       }
+      // When there are zero or multiple organizations, stay on the landing
+      // page and let the user explicitly select via /org-select.
       if (mounted) {
         setLoading(false);
       }

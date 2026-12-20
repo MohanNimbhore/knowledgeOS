@@ -9,15 +9,16 @@ const { query } = require('../config/db');
  * @param {string} userId - User UUID
  * @param {string} token - Refresh token string
  * @param {Date} expiresAt - Expiration date
+ * @param {string|null} [selectedOrganizationId] - Selected organization UUID
  * @returns {Promise<Object>} Created refresh token record
  */
-async function createRefreshToken(userId, token, expiresAt) {
+async function createRefreshToken(userId, token, expiresAt, selectedOrganizationId = null) {
   const sql = `
-    INSERT INTO refresh_tokens (user_id, token, expires_at)
-    VALUES ($1, $2, $3)
-    RETURNING id, user_id, token, expires_at, created_at
+    INSERT INTO refresh_tokens (user_id, token, expires_at, selected_organization_id)
+    VALUES ($1, $2, $3, $4)
+    RETURNING id, user_id, token, expires_at, revoked_at, created_at, selected_organization_id
   `;
-  const res = await query(sql, [userId, token, expiresAt]);
+  const res = await query(sql, [userId, token, expiresAt, selectedOrganizationId]);
   return res.rows[0];
 }
 
@@ -28,12 +29,27 @@ async function createRefreshToken(userId, token, expiresAt) {
  */
 async function findRefreshToken(token) {
   const sql = `
-    SELECT id, user_id, token, expires_at, revoked_at, created_at
+    SELECT id, user_id, token, expires_at, revoked_at, created_at, selected_organization_id
     FROM refresh_tokens
     WHERE token = $1
   `;
   const res = await query(sql, [token]);
   return res.rows[0] || null;
+}
+
+/**
+ * Update the selected organization on a refresh token record.
+ * @param {string} token - Refresh token string
+ * @param {string|null} organizationId - Organization UUID or null to clear
+ * @returns {Promise<void>}
+ */
+async function updateSelectedOrganization(token, organizationId) {
+  const sql = `
+    UPDATE refresh_tokens
+    SET selected_organization_id = $1
+    WHERE token = $2 AND revoked_at IS NULL
+  `;
+  await query(sql, [organizationId, token]);
 }
 
 /**
@@ -82,4 +98,5 @@ module.exports = {
   revokeRefreshToken,
   revokeAllRefreshTokensForUser,
   deleteExpiredTokens,
+  updateSelectedOrganization,
 };

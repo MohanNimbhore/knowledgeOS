@@ -28,7 +28,7 @@ export default function OrgCreatePage() {
     setLoading(true);
     try {
       const response = await api.post("/organizations", form);
-      router.push(`/org/${response.data.data.slug}/dashboard`);
+      router.push(`/org/${response.data.data.slug}/documents`);
     } catch (err) {
       setError(err.response?.data?.error?.message || "Failed to create organization");
     } finally {

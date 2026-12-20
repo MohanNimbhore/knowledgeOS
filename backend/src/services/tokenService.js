@@ -5,6 +5,95 @@
 const jwt = require('jsonwebtoken');
 const { env } = require('../config/env');
 const { createRefreshToken, findRefreshToken, revokeRefreshToken } = require('../models/refreshToken');
+const { randomUUID } = require('crypto');
+
+// In-memory access token revocation store (jti -> revoked timestamp).
+// Falls back to Redis if configured; otherwise per-process only.
+const revokedAccessTokens = new Map();
+let redisClient = null;
+let redisAvailable = false;
+
+function initRedis() {
+  if (!env.REDIS_URL) return false;
+  try {
+    // eslint-disable-next-line global-require
+    const { createClient } = require('ioredis');
+    redisClient = createClient(env.REDIS_URL, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 1,
+      connectTimeout: 1000,
+      retryStrategy: () => null,
+    });
+    redisClient
+      .connect()
+      .then(() => {
+        redisAvailable = true;
+      })
+      .catch(() => {
+        redisAvailable = false;
+        redisClient = null;
+      });
+    return true;
+  } catch (_err) {
+    redisClient = null;
+    return false;
+  }
+}
+
+initRedis();
+
+/**
+ * Clean up expired entries from the revocation map.
+ * @param {number} now - Current timestamp
+ */
+function cleanupRevoked(now) {
+  const ttlMs = parseMs(env.JWT_ACCESS_TTL);
+  for (const [jti, revokedAt] of revokedAccessTokens.entries()) {
+    if (now - revokedAt > ttlMs) {
+      revokedAccessTokens.delete(jti);
+    }
+  }
+}
+
+/**
+ * Revoke an access token by its JTI.
+ * @param {string} jti - JWT JTI claim
+ * @param {number} ttlMs - Token TTL in milliseconds (for cleanup)
+ */
+async function revokeAccessToken(jti, ttlMs) {
+  revokedAccessTokens.set(jti, Date.now());
+  cleanupRevoked(Date.now());
+
+  if (redisAvailable && redisClient) {
+    try {
+      await redisClient.set(`revoked:at:${jti}`, '1', 'PX', ttlMs);
+    } catch (_err) {
+      // Redis failure: in-memory store is authoritative for this process.
+    }
+  }
+}
+
+/**
+ * Check if an access token is revoked by its JTI.
+ * @param {string} jti - JWT JTI claim
+ * @returns {Promise<boolean>} True if revoked
+ */
+async function isAccessTokenRevoked(jti) {
+  if (!jti) return false;
+
+  if (revokedAccessTokens.has(jti)) return true;
+
+  if (redisAvailable && redisClient) {
+    try {
+      const val = await redisClient.get(`revoked:at:${jti}`);
+      if (val) return true;
+    } catch (_err) {
+      // Redis failure: fall through to in-memory check.
+    }
+  }
+
+  return false;
+}
 
 /**
  * Generate a signed access token.
@@ -18,6 +107,7 @@ const { createRefreshToken, findRefreshToken, revokeRefreshToken } = require('..
  * @returns {string} Signed JWT access token
  */
 function generateAccessToken(user) {
+  const jti = randomUUID();
   const payload = {
     sub: user.id,
     email: user.email,
@@ -38,6 +128,7 @@ function generateAccessToken(user) {
 
   return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
     expiresIn: env.JWT_ACCESS_TTL,
+    jwtid: jti,
   });
 }
 
@@ -65,14 +156,15 @@ function verifyAccessToken(token) {
 /**
  * Create and store a refresh token for a user.
  * @param {string} userId - User UUID
+ * @param {string|null} [selectedOrganizationId] - Selected organization UUID
  * @returns {Promise<string>} Refresh token string
  */
-async function issueRefreshToken(userId) {
+async function issueRefreshToken(userId, selectedOrganizationId = null) {
   const token = generateRefreshToken();
   const expiresAt = new Date(
     Date.now() + parseMs(env.JWT_REFRESH_TTL)
   );
-  await createRefreshToken(userId, token, expiresAt);
+  await createRefreshToken(userId, token, expiresAt, selectedOrganizationId);
   return token;
 }
 
@@ -119,4 +211,6 @@ module.exports = {
   issueRefreshToken,
   verifyRefreshToken,
   revokeToken,
+  revokeAccessToken,
+  isAccessTokenRevoked,
 };

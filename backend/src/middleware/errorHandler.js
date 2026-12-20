@@ -40,9 +40,13 @@ function errorHandler(err, _req, res, _next) {
     },
   };
 
-  if (process.env.NODE_ENV === 'development' && err.stack) {
-    response.error.stack = err.stack;
+  // Include request ID in error response for traceability
+  if (_req.requestId) {
+    response.error.requestId = _req.requestId;
   }
+
+  // Log full stack trace server-side only - never include in responses
+  console.error('Error:', err.message, err.stack);
 
   return res.status(statusCode).json(response);
 }

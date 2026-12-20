@@ -25,9 +25,14 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      await login({ email, password });
-      // Redirect to dashboard or org selection
-      router.push("/dashboard");
+      const result = await login({ email, password });
+      // Redirect to org selection when multiple orgs require explicit choice,
+      // otherwise go straight to the dashboard with the selected org.
+      if (result.data.data.organization === null) {
+        router.push("/org-select");
+      } else {
+        router.push("/dashboard");
+      }
     } catch (err) {
       setError(err.response?.data?.error?.message || "Login failed. Please try again.");
     } finally {

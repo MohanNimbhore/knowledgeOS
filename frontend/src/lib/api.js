@@ -1,6 +1,7 @@
 const axios = require("axios");
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const API_URL = rawUrl.replace(/\/+$/, "") + (rawUrl.replace(/\/+$/, "").endsWith("/api") ? "" : "/api");
 
 const api = axios.create({
   baseURL: API_URL,

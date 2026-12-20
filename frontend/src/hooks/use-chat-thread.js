@@ -378,7 +378,7 @@ export function useChatThread({ orgSlug, onSessionExpired } = {}) {
             )
           );
           setStreamError(note);
-          lastAttemptRef.current = { question, conversationId: convId };
+          lastAttemptRef.current = { question, conversationId: convId, userId: userMsg.id, assistantId: assistantMsg.id };
         }
         setIsStreaming(false);
         isStreamingRef.current = false;

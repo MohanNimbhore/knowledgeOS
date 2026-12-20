@@ -82,22 +82,23 @@ async function getDocumentById(id, organizationId) {
 }
 
 /**
- * Internal-only document lookup by ID without an organization filter.
+ * Internal-only document lookup by ID with organization-scoped access check.
  * Used exclusively by internal-service endpoints after the shared-token
  * middleware has authenticated the request. Operations are still scoped to
  * the document's stored organization/owner.
  * @param {string} id - Document UUID
+ * @param {string} organizationId - Organization UUID (required for tenant isolation)
  * @returns {Promise<Object|null>} Document record or null
  */
-async function getDocumentByIdAnyOrganization(id) {
+async function getDocumentByIdAnyOrganization(id, organizationId) {
   const sql = `
     SELECT id, organization_id, owner_id, title, description, s3_key, s3_bucket,
            file_name, file_size, mime_type, status, category, metadata,
            chunk_count, created_at, updated_at
     FROM documents
-    WHERE id = $1 AND deleted_at IS NULL
+    WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL
   `;
-  const res = await query(sql, [id]);
+  const res = await query(sql, [id, organizationId]);
   return res.rows[0] || null;
 }
 

@@ -298,19 +298,16 @@ async function markError(documentId, organizationId) {
 }
 
 /**
- * Resolve a document for an internal request, optionally scoped to an org.
- * When org is omitted, the document's stored organization is used for the
- * subsequent scoped operation. Internal callers are trusted via the shared
- * service token; user requests always pass their org and ownership check.
+ * Resolve a document for an internal request, scoped to an organization.
+ * Organization ID is required for tenant isolation. Internal callers are
+ * trusted via the shared service token; user requests always pass their org
+ * and ownership check.
  * @param {string} documentId - Document UUID
- * @param {string} [organizationId] - Optional organization UUID
+ * @param {string} organizationId - Organization UUID (required for tenant isolation)
  * @returns {Promise<Object|null>} Document record or null
  */
 async function getInternalDocument(documentId, organizationId) {
-  if (organizationId) {
-    return getDocumentById(documentId, organizationId);
-  }
-  return getDocumentByIdAnyOrganization(documentId);
+  return getDocumentByIdAnyOrganization(documentId, organizationId);
 }
 
 /**
@@ -562,6 +559,7 @@ module.exports = {
   markProcessing,
   markIndexed,
   markError,
+  startIngestion,
   requestIngestion,
   startIngestionForInternal,
   markIndexedForInternal,

@@ -37,14 +37,14 @@ export default function DocumentCard({ document, onDelete, onDownload }) {
       </CardHeader>
       <CardContent className="pt-0">
         <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
-          <span>{document.file_name}</span>
+          <span>{document.fileName}</span>
           <span>•</span>
-          <span>{(document.file_size / 1024 / 1024).toFixed(2)} MB</span>
+          <span>{(document.fileSize / 1024 / 1024).toFixed(2)} MB</span>
           <span>•</span>
           <span>{document.category || "Uncategorized"}</span>
         </div>
         <div className="text-xs text-muted-foreground mb-3">
-          {document.chunk_count > 0 ? `${document.chunk_count} chunks indexed` : "Not yet indexed"}
+          {document.chunkCount > 0 ? `${document.chunkCount} chunks indexed` : "Not yet indexed"}
         </div>
       </CardContent>
       <CardFooter className="flex flex-row items-center justify-between pt-2">

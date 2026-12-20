@@ -94,6 +94,22 @@ async function me() {
 }
 
 /**
+ * Select/switch the active organization.
+ * @param {string} organizationId - Target organization UUID
+ * @returns {Promise<Object>} Selection result with new access token
+ */
+async function selectOrganization(organizationId) {
+  const response = await api.post("/auth/select-organization", {
+    organizationId,
+  });
+  const { accessToken } = response.data.data || {};
+  if (accessToken) {
+    setToken(accessToken);
+  }
+  return response.data;
+}
+
+/**
  * Get the authorization header value.
  * @returns {Object} Headers object with Authorization
  */
@@ -110,6 +126,7 @@ module.exports = {
   login,
   refresh,
   logout,
+  selectOrganization,
   me,
   authHeaders,
   TOKEN_KEY,

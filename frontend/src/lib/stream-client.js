@@ -8,7 +8,8 @@
  * (never localStorage). The caller receives an AbortController to stop generation.
  */
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const API_URL = rawUrl.replace(/\/+$/, "") + (rawUrl.replace(/\/+$/, "").endsWith("/api") ? "" : "/api");
 
 /**
  * Get the in-memory access token (memory only, never localStorage).
@@ -169,7 +170,7 @@ export async function streamChat({
 
   let response;
   try {
-    response = await fetch(`${API_URL}/api/chat/stream`, {
+    response = await fetch(`${API_URL}/chat/stream`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),

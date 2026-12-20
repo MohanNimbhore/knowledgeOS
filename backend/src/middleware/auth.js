@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const { env } = require('../config/env');
 const { findUserById } = require('../models/user');
 const { AppError } = require('./errorHandler');
+const { isAccessTokenRevoked } = require('../services/tokenService');
 
 /**
  * Extract bearer token from Authorization header.
@@ -41,17 +42,28 @@ function authenticate(req, res, next) {
     return next(new AppError('Invalid or expired access token', 401, 'UNAUTHORIZED'));
   }
 
-  // Attach user info to request
-  req.user = {
-    id: decoded.sub,
-    email: decoded.email,
-    organizationId: decoded.orgId || null,
-    role: decoded.role || null,
-    orgName: decoded.orgName || null,
-    orgSlug: decoded.orgSlug || null,
-  };
+  // Check if the access token has been revoked (logout, membership removal, etc.)
+  (async () => {
+    const revoked = await isAccessTokenRevoked(decoded.jti);
+    if (revoked) {
+      return next(new AppError('Access token revoked', 401, 'TOKEN_REVOKED'));
+    }
 
-  next();
+    // Attach user info to request
+    req.user = {
+      id: decoded.sub,
+      email: decoded.email,
+      jti: decoded.jti,
+      organizationId: decoded.orgId || null,
+      role: decoded.role || null,
+      orgName: decoded.orgName || null,
+      orgSlug: decoded.orgSlug || null,
+    };
+
+    next();
+  })().catch(() => {
+    return next(new AppError('Invalid or expired access token', 401, 'UNAUTHORIZED'));
+  });
 }
 
 /**
@@ -71,14 +83,23 @@ function optionalAuth(req, res, next) {
     });
 
     if (decoded) {
-      req.user = {
-        id: decoded.sub,
-        email: decoded.email,
-        organizationId: decoded.orgId || null,
-        role: decoded.role || null,
-        orgName: decoded.orgName || null,
-        orgSlug: decoded.orgSlug || null,
-      };
+      (async () => {
+        const revoked = await isAccessTokenRevoked(decoded.jti);
+        if (!revoked) {
+          req.user = {
+            id: decoded.sub,
+            email: decoded.email,
+            organizationId: decoded.orgId || null,
+            role: decoded.role || null,
+            orgName: decoded.orgName || null,
+            orgSlug: decoded.orgSlug || null,
+          };
+        }
+        next();
+      })().catch(() => {
+        next();
+      });
+      return;
     }
   }
 

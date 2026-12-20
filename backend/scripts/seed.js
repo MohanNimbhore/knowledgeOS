@@ -20,6 +20,23 @@ const PROTECTED_DATABASE_NAMES = new Set([
   'template1',
 ]);
 const PRODUCTION_DATABASE_PATTERN = /(prod|production)/i;
+const DEFAULT_SEED_HOSTS = Object.freeze(['localhost', '127.0.0.1', '::1']);
+const SEED_ALLOWED_HOSTS_ENV = 'SEED_ALLOWED_HOSTS';
+const ALLOWED_TLS_PARAMS = new Set(['sslmode']);
+const FORBIDDEN_QUERY_PARAMS = new Set([
+  'host',
+  'port',
+  'user',
+  'password',
+  'database',
+  'dbname',
+]);
+const SUPPORTED_SSL_MODES = new Set([
+  'disable',
+  'require',
+  'verify-ca',
+  'verify-full',
+]);
 
 class SeedSafetyError extends Error {
   constructor(message) {
@@ -29,7 +46,62 @@ class SeedSafetyError extends Error {
   }
 }
 
-function parseDatabaseName(connectionString) {
+function normalizeHostname(hostname) {
+  return hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+}
+
+function resolveAllowedHosts() {
+  const configured = process.env[SEED_ALLOWED_HOSTS_ENV];
+
+  if (configured === undefined || configured.trim() === '') {
+    return new Set(DEFAULT_SEED_HOSTS.map(normalizeHostname));
+  }
+
+  return new Set(
+    configured
+      .split(',')
+      .map((host) => normalizeHostname(host.trim()))
+      .filter(Boolean)
+  );
+}
+
+function extractExplicitPort(connectionString) {
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*:)?\/\//i.exec(connectionString);
+  const rest = schemeMatch ? connectionString.slice(schemeMatch[0].length) : connectionString;
+  const authorityEnd = rest.search(/[\/?#]/);
+  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
+  const userinfoEnd = authority.lastIndexOf('@');
+  const hostPort = userinfoEnd === -1 ? authority : authority.slice(userinfoEnd + 1);
+  const bracketedEnd = hostPort.indexOf(']');
+
+  if (bracketedEnd !== -1) {
+    const portStart = hostPort.indexOf(':', bracketedEnd);
+    return portStart === -1 ? '' : hostPort.slice(portStart + 1);
+  }
+
+  const colon = hostPort.lastIndexOf(':');
+  return colon === -1 ? '' : hostPort.slice(colon + 1);
+}
+
+function parseSslMode(value) {
+  const mode = value.toLowerCase();
+
+  if (mode === 'disable') {
+    return false;
+  }
+
+  if (!SUPPORTED_SSL_MODES.has(mode)) {
+    throw new SeedSafetyError(
+      `Unsupported SEED_DATABASE_URL sslmode "${value}". Use one of: ${[
+        ...SUPPORTED_SSL_MODES,
+      ].join(', ')}.`
+    );
+  }
+
+  return true;
+}
+
+function parseSeedTarget(connectionString) {
   let url;
 
   try {
@@ -42,12 +114,100 @@ function parseDatabaseName(connectionString) {
     throw new SeedSafetyError('SEED_DATABASE_URL must be a PostgreSQL connection string.');
   }
 
-  const databaseName = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  if (url.hash !== '') {
+    throw new SeedSafetyError('SEED_DATABASE_URL must not include a fragment.');
+  }
+
+  const queryKeys = new Set(url.searchParams.keys());
+
+  for (const key of queryKeys) {
+    if (key !== 'sslmode') {
+      throw new SeedSafetyError(
+        `SEED_DATABASE_URL must not include query parameter "${key}"; use discrete connection settings.`
+      );
+    }
+
+    if (url.searchParams.getAll(key).length > 1) {
+      throw new SeedSafetyError(
+        `SEED_DATABASE_URL must not include duplicate query parameter "${key}".`
+      );
+    }
+  }
+
+  const sslmode = url.searchParams.has('sslmode')
+    ? url.searchParams.get('sslmode')
+    : undefined;
+
+  if (url.hostname === '') {
+    throw new SeedSafetyError(
+      'SEED_DATABASE_URL must include a host; empty-host and Unix socket URLs are not supported.'
+    );
+  }
+
+  const host = normalizeHostname(url.hostname);
+  const allowedHosts = resolveAllowedHosts();
+
+  if (!allowedHosts.has(host)) {
+    throw new SeedSafetyError(
+      `Refusing to seed host "${host}". Set ${SEED_ALLOWED_HOSTS_ENV} to explicitly allow it, or use a loopback host.`
+    );
+  }
+
+  const explicitPort = extractExplicitPort(connectionString);
+  const configuredPort = explicitPort !== '' ? explicitPort : url.port;
+
+  if (configuredPort === '') {
+    if (process.env.PGPORT !== undefined && process.env.PGPORT !== '') {
+      if (!/^\d+$/.test(process.env.PGPORT)) {
+        throw new SeedSafetyError('PGPORT must be a positive integer when SEED_DATABASE_URL omits a port.');
+      }
+    } else {
+      throw new SeedSafetyError('SEED_DATABASE_URL must include a port or PGPORT must be set.');
+    }
+  }
+
+  const port = Number(configuredPort === '' ? process.env.PGPORT : configuredPort);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new SeedSafetyError('SEED_DATABASE_URL port must be an integer between 1 and 65535.');
+  }
+
+  if (/%2f/i.test(url.pathname)) {
+    throw new SeedSafetyError(
+      'SEED_DATABASE_URL must not contain an encoded slash in the database path.'
+    );
+  }
+
+  let databaseName;
+
+  try {
+    databaseName = decodeURI(url.pathname.slice(1));
+  } catch (_error) {
+    throw new SeedSafetyError('SEED_DATABASE_URL contains malformed percent-encoding.');
+  }
+
   if (!databaseName) {
     throw new SeedSafetyError('SEED_DATABASE_URL must include a database name.');
   }
 
-  return databaseName;
+  let user;
+  let password;
+
+  try {
+    user = url.username === '' ? undefined : decodeURIComponent(url.username);
+    password = url.password === '' ? undefined : decodeURIComponent(url.password);
+  } catch (_error) {
+    throw new SeedSafetyError('SEED_DATABASE_URL contains malformed percent-encoding in credentials.');
+  }
+
+  return {
+    databaseName,
+    host,
+    port,
+    user,
+    password,
+    ssl: sslmode === undefined ? undefined : parseSslMode(sslmode),
+  };
 }
 
 function assertSafeSeedTarget({
@@ -80,27 +240,40 @@ function assertSafeSeedTarget({
     );
   }
 
-  const databaseName = parseDatabaseName(targetUrl);
+  const parsedTarget = parseSeedTarget(targetUrl);
 
-  if (PROTECTED_DATABASE_NAMES.has(databaseName)) {
+  if (PROTECTED_DATABASE_NAMES.has(parsedTarget.databaseName)) {
     throw new SeedSafetyError(
-      `Refusing to seed protected database "${databaseName}". Use an isolated development/test database.`
+      `Refusing to seed protected database "${parsedTarget.databaseName}". Use an isolated development/test database.`
     );
   }
 
-  if (PRODUCTION_DATABASE_PATTERN.test(databaseName)) {
+  if (PRODUCTION_DATABASE_PATTERN.test(parsedTarget.databaseName)) {
     throw new SeedSafetyError(
-      `Refusing to seed database "${databaseName}" because it looks production-like.`
+      `Refusing to seed database "${parsedTarget.databaseName}" because it looks production-like.`
     );
   }
 
-  if (!confirmDatabase || confirmDatabase !== databaseName) {
+  if (!confirmDatabase || confirmDatabase !== parsedTarget.databaseName) {
     throw new SeedSafetyError(
-      `SEED_CONFIRM_DATABASE must exactly match the target database name ("${databaseName}").`
+      `SEED_CONFIRM_DATABASE must exactly match the target database name ("${parsedTarget.databaseName}").`
     );
   }
 
-  return { databaseName, target, nodeEnv };
+  return {
+    databaseName: parsedTarget.databaseName,
+    host: parsedTarget.host,
+    port: parsedTarget.port,
+    user: parsedTarget.user,
+    password: parsedTarget.password,
+    ssl: parsedTarget.ssl,
+    target,
+    nodeEnv,
+  };
+}
+
+function parseDatabaseName(connectionString) {
+  return parseSeedTarget(connectionString).databaseName;
 }
 
 function resolveSaltRounds(value) {
@@ -249,7 +422,7 @@ async function seedDatabase({
   confirmDatabase,
   password,
   saltRounds,
-  poolFactory = (connectionString) => new Pool({ connectionString, max: 1 }),
+  poolFactory = (config) => new Pool(config),
 }) {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
     throw new Error(
@@ -266,9 +439,21 @@ async function seedDatabase({
   });
 
   const passwordHash = await bcrypt.hash(password, rounds);
-  const pool = poolFactory(targetUrl);
+  const pool = poolFactory({
+    host: safeTarget.host,
+    port: safeTarget.port,
+    database: safeTarget.databaseName,
+    user: safeTarget.user,
+    password: safeTarget.password,
+    ssl: safeTarget.ssl,
+    max: 1,
+  });
+
   let client;
   let failure;
+  let cleanupError;
+  let summary;
+  let committed = false;
 
   try {
     client = await pool.connect();
@@ -314,8 +499,6 @@ async function seedDatabase({
       role: 'member',
     });
 
-    await client.query('COMMIT');
-
     const users = {
       created: [owner, member].filter((user) => user.created).length,
       existing: 2 - [owner, member].filter((user) => user.created).length,
@@ -330,7 +513,7 @@ async function seedDatabase({
     const memberships = [ownerMembership, memberMembership];
     const membershipCreated = memberships.filter((membership) => membership.created).length;
 
-    return {
+    summary = {
       databaseName: safeTarget.databaseName,
       target: safeTarget.target,
       users,
@@ -342,6 +525,9 @@ async function seedDatabase({
         memberMembershipId: memberMembership.id,
       },
     };
+
+    await client.query('COMMIT');
+    committed = true;
   } catch (error) {
     failure = error;
     if (client) {
@@ -351,16 +537,31 @@ async function seedDatabase({
         // Preserve the original failure.
       }
     }
-    throw error;
   } finally {
-    if (client) client.release();
+    if (client) {
+      try {
+        client.release();
+      } catch (releaseError) {
+        if (!failure && !committed) failure = releaseError;
+        else cleanupError = cleanupError || releaseError;
+      }
+    }
 
     try {
       await pool.end();
     } catch (closeError) {
-      if (!failure) throw closeError;
+      if (!failure) failure = closeError;
+      else cleanupError = cleanupError || closeError;
     }
   }
+
+  if (failure) throw failure;
+
+  if (committed && cleanupError) {
+    console.error(`Warning: seed committed, but connection cleanup failed: ${cleanupError.message}`);
+  }
+
+  return summary;
 }
 
 async function runSeedCli() {
@@ -407,6 +608,7 @@ module.exports = {
   SeedSafetyError,
   assertSafeSeedTarget,
   parseDatabaseName,
+  parseSeedTarget,
   resolveSaltRounds,
   runSeedCli,
   seedDatabase,

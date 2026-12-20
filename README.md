@@ -90,7 +90,9 @@ knowledgeOS/
                             organization_members.status/viewer, triggers)
     migrations/             001-009 + run-migrations.js/run-migrations.test.js/run-migrations.integration.test.js
   docs/                     design/roadmap docs (draft/outdated relative to code)
-  scripts/seed.js           placeholder only (does not seed data)
+  scripts/seed.js           backend seed core/CLI
+  scripts/seed.js           root wrapper (spawns the backend seed)
+  backend/test/helpers/seedTestDatabase.js  isolated test DB/migration helper
   .env.example              environment template (backend/.env and frontend env)
   package.json              npm workspaces/scripts
 ```
@@ -101,15 +103,15 @@ knowledgeOS/
 
 | Milestone | Status | Notes |
 |---|---|---|
-| M0 Foundation | Partial | Repo/config/ESLint/build exist. No CI, Turborepo, shared packages, Swagger, or real seed script. |
-| M1 Auth & Organizations | Partial | Register/login/refresh/logout/me, org create/list/switch endpoint/members exist. Org switching is not functional for the client; invitations, email verification, password reset, member-management UI, and org settings are not implemented. `schema.sql` includes `status`/`viewer`, `audit_logs`, and `invitations`, but the local `knowledgeos` DB still needs `009`. |
+| M0 Foundation | Partial | Repo/config/ESLint/build exist. No CI, Turborepo, shared packages, Swagger, or M5 seed/eval datasets; safe demo seeding exists (C-08) but is not wired into M5. |
+| M1 Auth & Organizations | Partial | Register/login/refresh/logout/me, org create/list/switch endpoint/members exist. C-09 adds explicit organization selection (no silent `orgs[0]`), `/api/auth/select-organization` reissues JWT on switch, refresh persists selected org via `refresh_tokens.selected_organization_id`, membership/role enforced via active DB lookup, inactive memberships rejected. Invitations, email verification, password reset, member-management UI, and org settings are not implemented. `schema.sql` includes `status`/`viewer`, `audit_logs`, and `invitations`, but the local `knowledgeos` DB still needs `009`. |
 | M2 Document Management | Partial | Document CRUD, presigned upload/download, reprocess, filters, and pagination endpoints exist. C-01 presign-before-insert/persisted S3 key, C-02 SSE PUT compatibility, and C-04 transactional ownership-scoped delete are implemented and tested; live upload/processing/delete E2E is not exercised. The UI has a DTO/field-name mismatch and pagination reset bug. |
-| M3 Ingestion/pgvector | Partial | Parser, chunker, embedding, chunk storage, worker, retries, and HNSW index exist. C-03 internal ingestion routes/owner triggers and frontend trigger helper are implemented and tested; live end-to-end upload->index and worker/Redis behavior are not verified. Seed data is absent. |
+| M3 Ingestion/pgvector | Partial | Parser, chunker, embedding, chunk storage, worker, retries, and HNSW index exist. C-03 internal ingestion routes/owner triggers and frontend trigger helper are implemented and tested; live end-to-end upload->index and worker/Redis behavior are not verified. Demo seeding exists (C-08) but is not wired into M5 evaluation. |
 | M4 RAG Chat | Partial | Retrieval, context builder, citation sanitizer, SSE streaming, conversation persistence, and the chat UI/hook exist. C-05 removes the wildcard/credential SSE CORS override and fixes completed-stream disconnect handling; live OpenAI/pgvector chat and stream interruption behavior are not verified. No RAG evaluation/seed E2E is present. |
 | M4.4 Conversation Persistence | Implemented in part | `conversationService.persistTurn` uses a transaction; backend suites include 11 chat-persistence tests using a fake DB. Live PostgreSQL transactional behavior is not proven by those tests. |
 | M4.5 Chat UI/Streaming | Implemented in part | `use-chat-thread`, SSE client, conversation sidebar/thread, and pages exist. There is a retry-attempt ID bug and a shared rate-limit false-positive risk; the frontend build passes. |
-| M4.5 Audit Remediation | In progress | C-01–C-05 fixes implemented and verified with focused/full suites. C-06 adds `009_reconcile_schema.sql`, schema parity with `schema.sql`, and migration integration tests. Existing databases still need `009`; M4.5 remains not production-ready. |
-| M5 Dashboard/Audit/Polish | Not started | Dashboard is minimal with non-functional quick actions. No audit-log writes/endpoints, no Playwright/E2E, no seed/eval, no final polish/security review. |
+| M4.5 Audit Remediation | In progress | C-01–C-05 fixes implemented and verified with focused/full suites. C-06 adds `009_reconcile_schema.sql`, schema parity with `schema.sql`, and migration integration tests. C-08 adds safe dev/test demo seeding and tests. C-09 adds explicit organization selection/switching with JWT reissue, refresh-token org persistence, and active-membership enforcement. Existing databases still need `009`; M4.5 remains not production-ready. |
+| M5 Dashboard/Audit/Polish | Not started | Dashboard is minimal with non-functional quick actions. No audit-log writes/endpoints, no Playwright/E2E, no M5 seed/eval datasets, no final polish/security review. |
 
 ## Setup
 
@@ -150,6 +152,40 @@ npm run db:migrate
 ```
 
 This runs `database/migrations/run-migrations.js`, which loads `backend/.env` and applies `001_initial_schema.sql` through `009_reconcile_schema.sql`. Migration `001` is a placeholder that references `database/schema.sql`; the runner does **not** execute `schema.sql`. Migration `009` reconciles the migration-created schema with the reference: it adds `organization_members.status`/`joined_at`, allows the `viewer` role, creates `invitations` and `audit_logs` with indexes, adds organization role/status indexes, and recreates the `set_updated_at()` triggers. A fresh runner database now matches `schema.sql` catalog-for-catalog (verified in isolated databases, excluding `schema_migrations`). The local `knowledgeos` database still has only `001`–`008` and needs `009`; migration tests used isolated databases and did not modify it.
+
+### Seeding
+
+Seed demo data into an isolated development/test database from the repository root:
+
+```bash
+npm run db:seed
+```
+
+`npm run db:seed` runs the root wrapper `scripts/seed.js`, which spawns `backend/scripts/seed.js`. The backend seed does not load `backend/.env` and never falls back to `DATABASE_URL`. Set all of the following in the environment:
+
+- `SEED_DATABASE_URL` - PostgreSQL URL of the isolated target.
+- `SEED_TARGET` - exactly `development` or `test`.
+- `NODE_ENV` - must equal `SEED_TARGET`.
+- `SEED_CONFIRM_DATABASE` - exact target database name.
+- `SEED_DEMO_PASSWORD` - at least 8 characters.
+- `BCRYPT_SALT_ROUNDS` - optional integer 4-15 (default 12).
+- `SEED_ALLOWED_HOSTS` - optional comma-separated exact host allowlist (default: `localhost,127.0.0.1,::1`). Non-loopback targets must be listed here explicitly; lookalike hostnames are rejected.
+
+The seed never falls back to `DATABASE_URL`, does not load `backend/.env`, and parses `SEED_DATABASE_URL` into discrete Pool settings (host, port, database, user, password, ssl) instead of passing a raw connection string. Query-string overrides (`host`, `port`, `user`, `password`, `database`, `dbname`), fragments, encoded slashes, malformed percent escapes, empty hosts, and unsupported SSL modes are refused.
+
+The seed refuses to run without `SEED_DATABASE_URL`, refuses protected databases (`knowledgeos`, `postgres`, `template0`, `template1`) and production-like names (`/prod|production/i`), refuses non-allowlisted hosts, requires `SEED_CONFIRM_DATABASE` to match the target DB name, and rejects pre-`009` databases with instructions to run migrations. It also requires the target schema to have `organization_members.role`, `status`, and `joined_at`.
+
+On a fresh migrated database it creates `seed.owner@knowledgeos.local` and `seed.member@knowledgeos.local`, the `KnowledgeOS Demo` organization (`knowledgeos-demo`), and active owner/member memberships with `joined_at` set. It does not create documents, chunks, conversations, or messages, and it does not touch S3. If the demo org already has a different owner, the seed owner is added as `admin` and the existing owner is unchanged.
+
+Runs are idempotent and execute in one transaction. Reruns reuse existing users/orgs/memberships, report `0 created`, and never overwrite passwords for existing seed users. To get fresh demo credentials, use a new isolated database (or reset it); changing `SEED_DEMO_PASSWORD` on a rerun does not change existing passwords.
+
+Seed behavior is covered by 31 unit and 12 integration tests, including target safety/no fallback, rollback/pool close, idempotent seeding/password preservation/unrelated records, pre-`009` rejection, CLI exit/no-secret checks, and `npm run db:seed` idempotency. Focused run from `backend`:
+
+```bash
+npx jest test/unit/seed-safety.test.js test/integration/seed-script.test.js --no-coverage
+```
+
+Verified against isolated temp databases, including `npm.cmd run db:seed` on Windows, a second idempotent run, and password preservation. The full backend suite is 433 tests / 19 suites passing.
 
 ### Run
 
@@ -204,7 +240,7 @@ The root `npm run lint` runs frontend and backend lint. Backend warnings remain 
 
 The `next.config.js` also emits an invalid top-level `serverActions` warning; it is not a valid Next 14.2.15 option at that location. It does not fail the build.
 
-Backend tests (verified: 390 tests, 17 suites, passing):
+Backend tests (verified: 419 tests, 19 suites, passing):
 
 ```bash
 npm test --workspace=backend
@@ -228,7 +264,7 @@ cd frontend
 node --test tests/stream-client.test.js tests/merge-conversations.test.js
 ```
 
-No Playwright/E2E, live integration, document ingestion, retrieval/chat SSE, rate-limit, or seed/eval suites are configured.
+No Playwright/E2E, live integration, document ingestion, retrieval/chat SSE, rate-limit, or RAG evaluation suites are configured; seed behavior is covered by backend Jest tests.
 
 ## API Overview
 
@@ -248,13 +284,15 @@ Rate limiting: auth 5 requests/15 min per IP (shared by register/login/refresh, 
 
 ## Testing
 
-- Backend: `npm test --workspace=backend` -> 390 tests / 17 suites passing. Coverage is concentrated on auth middleware/token payload, conversation/message persistence with a fake DB, chat persistence, and service/route logic with mocks. `test/helpers/fakeDb.js` explicitly states it is a test double, not PostgreSQL.
-- Migration runner: `node --test database/migrations/run-migrations.test.js` -> 7/7 passing (path/list). `node --test database/migrations/run-migrations.integration.test.js` -> 5/5 passing when `DATABASE_URL` is available and the PostgreSQL user can create databases; it uses isolated databases and skips otherwise. Coverage includes fresh `001`–`009`, rerun/no-reapply, pre-`009` data preservation with default `status='active'`, `009` idempotence, membership constraints/triggers, and catalog parity with `schema.sql`. An additional check applied `009` to an isolated clone of the local `001`–`008` database and confirmed the existing membership remained with `status='active'`; the clone was dropped.
+- Backend: `npm test --workspace=backend` -> 443 tests / 20 suites passing. Includes 10 new C-09 organization selection/switching unit tests. Coverage is concentrated on auth middleware/token payload, conversation/message persistence with a fake DB, chat persistence, and service/route logic with mocks. `test/helpers/fakeDb.js` explicitly states it is a test double, not PostgreSQL.
+- Seed: `npx jest test/unit/seed-safety.test.js test/integration/seed-script.test.js` from `backend` -> 31 unit + 12 integration passing. Covers target safety/no fallback, rollback/pool close, idempotent seeding/password preservation/unrelated records, pre-`009` rejection, CLI exit/no secrets, and CLI success/idempotency.
+- Organization selection/switching: `npx jest test/unit/org-selection.test.js` from `backend` -> 10 unit passing. Covers login org selection (zero/one/multiple), selectOrganization membership verification, cross-org rejection, token reissue on switch, refresh selected-org persistence, and inactive membership rejection.
+- Migration runner: `node --test database/migrations/run-migrations.test.js` -> 7/7 passing (path/list). `node --test database/migrations/run-migrations.integration.test.js` -> 5/5 passing when `DATABASE_URL` is available and the PostgreSQL user can create databases; it uses isolated databases and skips otherwise. Coverage includes fresh `001`–`010`, rerun/no-reapply, pre-`009` data preservation with default `status='active'`, `009` idempotence, membership constraints/triggers, and catalog parity with `schema.sql`. An additional check applied `009` to an isolated clone of the local `001`–`008` database and confirmed the existing membership remained with `status='active'`; the clone was dropped.
 - Frontend: `node --test tests/stream-client.test.js tests/merge-conversations.test.js` -> 7 passing (SSE parser and conversation merge; no frontend test script).
-- Build: `npm run build` -> frontend build, 9/9 routes. `npm run verify` -> build + frontend/backend lint + backend tests (390/17 passing). The backend has no compilation/build step, so root build is frontend-only and `verify` includes backend validation/tests.
+- Build: `npm run build` -> frontend build, 9/9 routes. `npm run verify` -> build + frontend/backend lint + backend tests (443/20 passing). The backend has no compilation/build step, so root build is frontend-only and `verify` includes backend validation/tests.
 - Lint: root `npm run lint` -> frontend ESLint CLI (`eslint src test tests --config eslint.config.js`) + backend `eslint src`; exit 0 with 0 errors and 24 visible backend warnings. `next lint` is no longer used.
 - Live read-only database check (no writes): PostgreSQL 19.0, pgvector 1.0.0, `vector(1536)`, HNSW index present, 8 migrations recorded, no `audit_logs`/`invitations`, no triggers, `organization_members` lacks `status`/`viewer`, 1 user/1 organization/1 membership, 0 documents/chunks/conversations/messages. `009` is ready but was not applied to this database; migration tests used isolated databases.
-- Not covered: E2E/Playwright, live PostgreSQL/pgvector writes, Redis/BullMQ, S3, OpenAI, document ingestion/retrieval/chat SSE, rate-limit behavior, register cookie path, real middleware import, seed data, and RAG evaluations.
+- Not covered: E2E/Playwright, live PostgreSQL/pgvector writes, Redis/BullMQ, S3, OpenAI, document ingestion/retrieval/chat SSE, rate-limit behavior, register cookie path, real middleware import, live seeding through the running API or with Redis/S3/OpenAI, and RAG evaluations. Isolated PostgreSQL seed behavior is covered by backend tests.
 
 ## Known Limitations and Pending Work
 
@@ -265,13 +303,13 @@ Rate limiting: auth 5 requests/15 min per IP (shared by register/login/refresh, 
 3. **Internal ingestion routes are fixed (C-03):** internal `/processing`, `/indexed`, and `/error` routes are mounted before global user auth and use `authenticateInternalService`; owner/admin/member ingestion triggers and the frontend helper exist.
 4. **Document delete is fixed (C-04):** `deleteDocument` is transactional, ownership-scoped, soft-deletes the document, deletes chunks, and commits before best-effort S3 deletion; the route uses the exported ownership service and returns 403 for viewers/non-members.
 5. **SSE CORS is fixed (C-05):** the chat controller no longer sets wildcard `Access-Control-Allow-Origin` with credentials; the exact-origin CORS callback applies and completed streams are not misclassified as disconnected.
-6. **Organization switching is not functional:** login/refresh always select the first organization; `/api/organizations/:id/switch` does not reissue a token or persist an active org; the org-select page uses `me()` (current org only) and navigates to a nonexistent `/org/[slug]/dashboard`; the root page calls `/api/api/organizations` (double prefix) and falls back; org-create navigates to a nonexistent `/org/[slug]/dashboard`; dashboard quick actions have no handlers.
+6. **Organization switching is fixed (C-09):** login/refresh no longer silently select `orgs[0]`; multiple memberships require explicit selection via `GET /api/organizations` + `POST /api/auth/select-organization` (or `POST /api/organizations/:id/switch`), which reissues the JWT with the new org context and rotates the refresh token. Refresh persists the selected org via `refresh_tokens.selected_organization_id` and verifies active membership. `getUserOrganizations`/`getUserRole` filter by `status = 'active'`, so removed/inactive members are rejected. The org-select page lists all memberships; login/org-select/dashboard routes handle zero/one/multiple orgs correctly.
 7. **Migration/schema drift is remediated for fresh databases (C-06):** `009_reconcile_schema.sql` adds `organization_members.status`/`joined_at`, `viewer`, `invitations`, `audit_logs`, indexes, and updated_at triggers; a fresh `001`–`009` database matches `schema.sql` catalog-for-catalog, and pre-`009` data survives with default `status='active'`. The local `knowledgeos` database still has only `001`–`008` and must be migrated with `009`; migration tests used isolated databases.
-8. **Seed script is a placeholder:** `scripts/seed.js` only prints instructions; `npm run db:seed` does not create the Nexora demo data. The live DB happens to contain 1 user/1 organization/1 membership from prior setup, but no documents/chunks/conversations/messages.
+8. **Demo seeding is implemented (C-08):** `npm run db:seed` creates owner/member users and the demo org with active memberships in an isolated dev/test DB, refuses unsafe/protected/production-like targets, requires migrations through `009`, and is idempotent without overwriting existing passwords. Verified with isolated temp DBs (including `npm.cmd run db:seed`) and 29 focused seed tests; full backend suite passes. Remaining: no documents/chunks/conversations/messages are seeded, reruns do not reset passwords, and seeding is not wired into M5 evaluation or a live API smoke.
 
 ### Incomplete features / pending work
 
-- Organization switching/selection UI and active-org token reissue; invitations; email verification; password reset; member role/status management; org settings/deletion; document edit/reprocess UI; audit logs; dashboard stats/recent lists beyond the current minimal cards; Playwright E2E; seed/eval suites; final security/performance review.
+- Invitations; email verification; password reset; member role/status management; org settings/deletion; document edit/reprocess UI; audit logs; dashboard stats/recent lists beyond the current minimal cards; Playwright E2E; M5 seed/eval datasets; final security/performance review.
 - Document list pagination resets/reloads incorrectly due to the `cursor`/`loadDocuments` effect dependency; the UI's `DocumentCard` expects snake_case fields (`file_name`, `file_size`, `chunk_count`) while the API returns camelCase, so metadata displays incorrectly. The "Upload your first document" button has no handler.
 - Chat retry after a non-persisted failure overwrites the stored attempt IDs, so retry can leave duplicate messages; stream interruption/disconnect does not persist the user/assistant turn (the design doc calls for partial persistence).
 - Rate limiting is shared and counts successful logins/refreshes/registrations; this can block legitimate clients (the current login 429). It is per-process/memory and resets on restart.

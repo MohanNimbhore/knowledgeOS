@@ -2,12 +2,15 @@
 
 /**
  * Organization selection page - KnowledgeOS.
- * Follows the approved dark enterprise SaaS design system.
+ * Lists all organizations the user is an active member of.
+ * Requires explicit selection when multiple organizations are available.
+ * Never silently selects the first organization.
  */
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { me } from "@/lib/auth";
+import { me, selectOrganization } from "@/lib/auth";
+import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -19,9 +22,11 @@ export default function OrgSelectPage() {
 
   const loadOrganizations = async () => {
     try {
-      const data = await me();
-      const org = data.data.organization;
-      setOrganizations(org ? [org] : []);
+      // Use the dedicated organizations endpoint to list all memberships
+      // (not just the single org from JWT claims in /auth/me)
+      const response = await api.get("/organizations");
+      const orgs = response?.data?.data || [];
+      setOrganizations(orgs);
     } catch (err) {
       setError(err.response?.data?.error?.message || "Failed to load organizations");
     } finally {
@@ -29,8 +34,15 @@ export default function OrgSelectPage() {
     }
   };
 
-  const handleSelect = (org) => {
-    router.push(`/org/${org.slug}/dashboard`);
+  const handleSelect = async (org) => {
+    setLoading(true);
+    try {
+      await selectOrganization(org.id);
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err.response?.data?.error?.message || "Failed to select organization");
+      setLoading(false);
+    }
   };
 
   const handleCreate = () => {
@@ -84,6 +96,7 @@ export default function OrgSelectPage() {
                 >
                   <span className="font-medium">{org.name}</span>
                   <span className="text-xs">{org.slug}</span>
+                  <span className="text-xs text-muted-foreground">{org.role}</span>
                 </Button>
               ))}
             </div>

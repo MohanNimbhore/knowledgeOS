@@ -30,6 +30,19 @@ const envSchema = z.object({
   FRONTEND_URL: z.string().url(),
   API_URL: z.string().url().optional(),
   INTERNAL_SERVICE_TOKEN: z.string().min(1),
+  // Cookie configuration
+  COOKIE_SECURE: z.string().default('false'),
+  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  COOKIE_DOMAIN: z.string().optional(),
+  // Email verification
+  EMAIL_VERIFICATION_URL: z.string().url().optional(),
+  // SMTP configuration
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.string().optional(),
+  SMTP_SECURE: z.string().default('false'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().email().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -67,12 +67,14 @@ CREATE TABLE refresh_tokens (
   token VARCHAR(512) NOT NULL UNIQUE,
   expires_at TIMESTAMPTZ NOT NULL,
   revoked_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  selected_organization_id UUID REFERENCES organizations(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_refresh_tokens_token ON refresh_tokens(token);
 CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
 CREATE INDEX idx_refresh_tokens_expires_at ON refresh_tokens(expires_at);
+CREATE INDEX idx_refresh_tokens_selected_org_id ON refresh_tokens(selected_organization_id);
 
 -- ============================================
 -- organization_members

@@ -58,6 +58,7 @@ describe("run-migrations", () => {
         "007_document_chunks.sql",
         "008_conversations_messages.sql",
         "009_reconcile_schema.sql",
+        "010_add_selected_organization_id_to_refresh_tokens.sql",
       ];
       assert.deepStrictEqual(files, expected);
     });

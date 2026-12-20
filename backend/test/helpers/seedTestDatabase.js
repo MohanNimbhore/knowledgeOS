@@ -2,8 +2,10 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const dotenv = require('dotenv');
+const { pathToFileURL } = require('url');
 const { Client } = require('pg');
 
 const repoRoot = path.join(__dirname, '..', '..', '..');
@@ -68,9 +70,38 @@ function applyMigrations(databaseUrl) {
   }
 }
 
+async function applyMigrationSubset(databaseUrl, filenames) {
+  const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'knowledgeos-migrations-'));
+  const runnerUrl = pathToFileURL(runnerPath).href;
+
+  try {
+    await Promise.all(
+      filenames.map(async (file) => {
+        await fs.promises.copyFile(path.join(migrationsDir, file), path.join(tempDir, file));
+      })
+    );
+
+    const script = `import { runMigrations } from ${JSON.stringify(
+      runnerUrl
+    )}; await runMigrations({ migrationsDir: process.env.MIGRATIONS_DIR, connectionString: process.env.DATABASE_URL });`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, MIGRATIONS_DIR: tempDir, DATABASE_URL: databaseUrl },
+      encoding: 'utf8',
+    });
+
+    if (result.status !== 0) {
+      throw new Error(
+        `Migration failed for isolated seed test database:\n${result.stdout}\n${result.stderr}`
+      );
+    }
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
 let databaseCounter = 0;
 
-async function withSeedDatabase(callback) {
+async function withSeedDatabase(callback, { migrations } = {}) {
   const baseUrl = getBaseDatabaseUrl();
 
   if (!baseUrl) {
@@ -85,7 +116,11 @@ async function withSeedDatabase(callback) {
   await createDatabase(database, baseUrl);
 
   try {
-    applyMigrations(databaseUrl);
+    if (migrations) {
+      await applyMigrationSubset(databaseUrl, migrations);
+    } else {
+      applyMigrations(databaseUrl);
+    }
     return await callback({ database, databaseUrl });
   } finally {
     await dropDatabase(database, baseUrl);
@@ -93,6 +128,7 @@ async function withSeedDatabase(callback) {
 }
 
 module.exports = {
+  applyMigrationSubset,
   applyMigrations,
   buildUrl,
   dropDatabase,
