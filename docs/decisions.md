@@ -146,38 +146,81 @@ Each decision record follows:
 
 ---
 
-## ADR-008: OpenAI Embeddings (`text-embedding-3-small`, 1536 dims)
+## ADR-008: OpenAI Embeddings (`text-embedding-3-small`, 1536 dims) — Direct SDK
 
-**Status:** Proposed
+**Status:** Accepted (direct OpenAI SDK retained; LangChain not used)
 
-**Context:** Need high-quality embeddings for semantic search.
+**Context:** Need high-quality embeddings for semantic search. The original draft proposed LangChain.js `OpenAIEmbeddings`.
 
-**Decision:** `text-embedding-3-small` (1536 dims) via LangChain.js `OpenAIEmbeddings`. pgvector column is `vector(1536)`.
+**Decision:** Use the official OpenAI SDK directly via `embeddingService.generateBatchEmbeddings` (batch embeddings, retry with backoff) rather than LangChain.js `OpenAIEmbeddings`. pgvector column is `vector(1536)` matching `text-embedding-3-small`.
 
 **Consequences:**
-- (+) Strong quality, low cost, LangChain-native.
-- (−) Vendor dependency on OpenAI; dimension change requires migration.
+- (+) Smaller dependency surface; no unnecessary LangChain transitive dependencies.
+- (+) Direct control over batching, retries, and error handling; simpler to test.
+- (−) Must handle embedding retries/dimension validation in application code (already implemented).
 
 **Alternatives considered:**
-- `text-embedding-3-large` (3072 dims): rejected; higher cost/larger index with marginal MVP benefit.
-- Local embeddings: rejected; adds model-serving infrastructure.
+- LangChain.js `OpenAIEmbeddings`: rejected — adds dependency weight without behavioral benefit for simple batch embedding; the direct SDK already supports batch calls.
 
 ---
 
-## ADR-009: LangChain.js Orchestration + Direct pgvector SQL
+## ADR-009: RAG Orchestration — Direct OpenAI SDK (No LangChain)
 
-**Status:** Proposed
+**Status:** Accepted (direct OpenAI SDK retained; LangChain not used)
 
-**Context:** RAG needs embedding, chunking, chat orchestration. Vector store is pgvector.
+**Context:** RAG needs query embedding, pgvector retrieval, context assembly, chat streaming, and document ingestion orchestration. The original draft proposed LangChain.js for embeddings, text splitting, and chat.
 
-**Decision:** Use LangChain.js for embeddings, text splitting, and chat. Access pgvector directly via `node-postgres` SQL (no `langchain-pgvector` package).
+**Decision:** Retain the direct OpenAI SDK architecture:
+- Embeddings: `embeddingService.generateBatchEmbeddings` (OpenAI SDK batch)
+- Retrieval: `retrievalService.searchChunks` (direct pgvector SQL with cosine distance)
+- Chat: `chatService.executeRAG` (OpenAI chat completions streaming)
+- Ingestion: custom `documentParser` + `textChunker` (gpt-3-encoder) + `documentChunkStorage`, not LangChain loaders/splitters
+- The `langchain` npm package is installed in `backend/package.json` but is NOT imported anywhere; it is an unused dependency.
 
 **Consequences:**
-- (+) Small dependency surface; full control over SQL, HNSW, org filtering.
-- (−) More custom SQL to maintain.
+- (+) Full control over SQL (HNSW, org filtering), chunking (800/120), and streaming; easier to test with mocks.
+- (+) No LangChain version churn or heavyweight transitive deps.
+- (−) More custom code to maintain than a framework would provide.
+- (−) The unused `langchain` dependency should be removed in a dependency cleanup (does not affect runtime).
 
 **Alternatives considered:**
-- LangChain `pgvector` package: rejected; abstracts SQL we need to control.
+- LangChain.js orchestration: rejected for this milestone — draft documents mentioned it, but it is not an approved requirement and provides no measurable benefit over the direct SDK for current use cases; migrating would risk streaming/retrieval regressions.
+
+---
+
+## ADR-015: SSE Streaming Contract — POST `/api/chat/stream`
+
+**Status:** Accepted
+
+**Context:** RAG answers take seconds; users need incremental feedback. The draft design specified `GET /api/v1/rag/chat/stream` with query params and `{ type: ... }` SSE payloads.
+
+**Decision:** Retain the working `POST /api/chat/stream` with a JSON request body (`question`, optional `conversationId`, `topK`) and SSE response frames using `event:`/`data:` with `token`, `sources`, `done`, and `error` events. The GET/query-param variant in draft docs is not adopted to avoid breaking the existing frontend/backend contract.
+
+**Consequences:**
+- (+) Frontend and backend agree exactly; no breaking change.
+- (+) JSON body supports larger/structured prompts and `topK` tuning cleanly.
+- (−) Differs from the draft `GET /api/v1/rag/chat/stream` design; design docs must be reconciled.
+
+**Alternatives considered:**
+- `GET /api/v1/rag/chat/stream` with query params: rejected — would break the existing frontend stream client and is not an approved breaking change.
+
+---
+
+## ADR-016: Relational `message_sources` Persistence (Companion to JSONB)
+
+**Status:** Accepted
+
+**Context:** The draft design specified a relational `message_sources` table for citation integrity. The current implementation stores sources as JSONB on `messages.sources` for API/frontend compatibility.
+
+**Decision:** Add migration `012_add_message_sources.sql` creating a relational `message_sources` table (message_id, document_id, document_chunk_id, relevance_score, created_at) with a unique constraint on (message_id, document_chunk_id). Persist relational rows transactionally alongside the existing JSONB sources in `conversationService.persistTurn`. The JSONB `messages.sources` column and response shape are preserved for frontend/API compatibility. Existing JSONB sources are backfilled into `message_sources` where reliable document_id/chunk_id identifiers exist.
+
+**Consequences:**
+- (+) Authoritative relational citation integrity, referential integrity, and dedup; JSONB remains for compatibility.
+- (+) Backfill recovers historical sources where identifiers are present.
+- (−) Dual storage (JSONB + relational) until a future migration can drop JSONB; requires keeping both in sync in `persistTurn`.
+
+**Alternatives considered:**
+- Drop JSONB and use only relational: rejected — would break the existing frontend/API response shape (`messages[].sources`) without a coordinated frontend change.
 
 ---
 
@@ -199,11 +242,13 @@ Each decision record follows:
 
 ## ADR-011: SSE Streaming for RAG Responses
 
-**Status:** Proposed
+**Status:** Superseded by ADR-015 (POST `/api/v1/chat/stream`)
 
 **Context:** LLM answers take seconds; users need incremental feedback.
 
-**Decision:** Server-Sent Events over `GET /api/v1/rag/chat/stream`.
+**Original decision:** Server-Sent Events over `GET /api/v1/rag/chat/stream`.
+
+**Superseded by ADR-015:** The draft `GET` contract (query params, `{ type: ... }` payloads) was rejected because it would break the existing frontend stream client and was not an approved breaking change. The implemented and accepted contract is `POST /api/v1/chat/stream` with a JSON body `{ question, topK?, conversationId? }`, emitting `sources` → `token` → `done` (or `error`). See ADR-015.
 
 **Consequences:**
 - (+) Low perceived latency; simple over HTTP; works through proxies.
@@ -275,14 +320,16 @@ Each decision record follows:
 | ADR-005 | Organization-scoped RBAC | Proposed |
 | ADR-006 | S3 presigned URLs | Proposed |
 | ADR-007 | BullMQ + Redis | Proposed |
-| ADR-008 | OpenAI text-embedding-3-small | Proposed |
-| ADR-009 | LangChain.js + direct pgvector SQL | Proposed |
+| ADR-008 | OpenAI text-embedding-3-small (direct SDK) | Accepted (direct SDK retained) |
+| ADR-009 | RAG orchestration (direct SDK, no LangChain) | Accepted (direct SDK retained) |
 | ADR-010 | Chunking 800/120/Top-5 | Proposed (locked settings) |
-| ADR-011 | SSE streaming | Proposed |
+| ADR-011 | SSE streaming (POST /api/chat/stream) | Accepted |
 | ADR-012 | Soft deletes | Proposed |
 | ADR-013 | Shared `packages/types` (Zod only) | Future Plan |
 | ADR-014 | Dark enterprise design system | Proposed (locked) |
+| ADR-015 | SSE contract POST /api/chat/stream | Accepted |
+| ADR-016 | Relational message_sources + JSONB companion | Accepted |
 
-All decisions are **Proposed** pending stakeholder approval. Once approved, they become binding constraints for implementation.
+All decisions remain **Proposed** pending stakeholder approval, except ADR-002, ADR-008, ADR-009, ADR-011, and ADR-015/016 which are **Accepted** by the M4.3 execution (direct OpenAI SDK retained, SSE POST contract retained, relational message_sources added). Once approved, decisions become binding constraints for implementation.
 
 **Next step:** Review all decisions, approve or request changes, then proceed to implementation per `docs/development-roadmap.md`.

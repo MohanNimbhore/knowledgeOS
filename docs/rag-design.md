@@ -9,7 +9,7 @@
 
 ## 1. Overview
 
-The Retrieval-Augmented Generation (RAG) pipeline allows users to ask natural-language questions against their organization's indexed documents and receive grounded, cited answers. The pipeline is implemented with **LangChain.js** orchestrating **OpenAI** embedding and chat models, with **pgvector** as the vector store, accessed through the **Express.js** backend.
+The Retrieval-Augmented Generation (RAG) pipeline allows users to ask natural-language questions against their organization's indexed documents and receive grounded, cited answers. The pipeline is implemented with the **direct OpenAI SDK** (no LangChain.js) orchestrating **OpenAI** embedding and chat models, with **pgvector** as the vector store, accessed through the **Express.js** backend. (See ADR-009.)
 
 **Design goals:**
 - Organization-scoped retrieval (users never see other orgs' documents).
@@ -39,7 +39,7 @@ The Retrieval-Augmented Generation (RAG) pipeline allows users to ask natural-la
 
 Runs asynchronously after document upload. Handled by Express.js BullMQ workers in `apps/api/src/jobs/`.
 
-1. **Parse** — Extract text from PDF/TXT/MD/DOCX (LangChain document loaders). Preserve page-level metadata.
+1. **Parse** — Extract text from PDF/TXT/MD/DOCX (custom `documentParser`; not LangChain loaders). Preserve page-level metadata.
 2. **Normalize** — Clean and normalize extracted text.
 3. **Chunk** — Split into chunks of **800 tokens** with **120 tokens overlap**. Each chunk gets `chunk_index`, `token_count`, and metadata (page, section, byte offsets).
 4. **Embed** — Call OpenAI `text-embedding-3-small` per chunk (batched).
@@ -85,7 +85,7 @@ LIMIT 5;
 - Concatenated into a context block with source markers (`[Source: <document title>]`).
 - Truncated to fit within the chat model's context window.
 
-### Stage 5 — Answer Generation (LangChain + OpenAI)
+### Stage 5 — Answer Generation (Direct OpenAI SDK + Streaming)
 
 System prompt (abbreviated):
 
@@ -117,10 +117,11 @@ All within a single transaction:
 
 ### Stage 8 — Streaming Delivery (SSE)
 
-Event stream over `GET /rag/chat/stream`:
+Event stream over `POST /api/v1/chat/stream` (JSON body `{ question, topK?, conversationId? }`):
+- `data: { type: "sources", sources: [...] }` — sent FIRST with retrieved chunks
 - `data: { type: "token", content: "..." }` — incremental answer tokens
-- `data: { type: "sources", sources: [...] }` — final source list
 - `data: { type: "done" }` — stream complete
+- `data: { type: "error", ... }` — on failure (no `done`, no persistence)
 
 ---
 
@@ -133,24 +134,19 @@ sequenceDiagram
     participant U as User
     participant W as Web (Next.js)
     participant A as API (Express.js)
-    participant L as LangChain.js
     participant OAI as OpenAI API
     participant DB as PostgreSQL + pgvector
 
     U->>W: Type question + send
-    W->>A: GET /api/v1/rag/chat/stream?content=...
+    W->>A: POST /api/v1/chat/stream (JSON { question })
     A->>DB: Verify conversation belongs to org
-    A->>L: Embed question (text-embedding-3-small)
-    L->>OAI: Create embedding request
-    OAI-->>L: 1536-dim vector
-    L-->>A: Query vector
-    A->>DB: Cosine similarity search, org-filtered, TOP 5
+    A->>OAI: Create embedding (text-embedding-3-small)
+    OAI-->>A: 1536-dim vector
+    A->>DB: Cosine similarity search, org-filtered, TOP k
     DB-->>A: Top chunks + content + doc titles
-    A->>L: Build context + system prompt
-    L->>OAI: Chat completion (streaming)
-    OAI-->>L: Token stream
-    L-->>A: Tokens + source chunk refs
-    A-->>W: SSE stream (tokens + sources)
+    A->>OAI: Build context + system prompt, chat completion (streaming)
+    OAI-->>A: Token stream
+    A-->>W: SSE stream (sources, tokens, done)
     W-->>U: Render streaming answer + citations
     A->>DB: TXN: insert user msg, assistant msg, message_sources
 ```
@@ -160,10 +156,10 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     Start([S3 upload complete]) --> Enqueue[Enqueue ingest-document job]
-    Enqueue --> Parse[Parse document text<br/>LangChain loaders; preserve page metadata]
+    Enqueue --> Parse[Parse document text<br/>pdf-parse / text; preserve page metadata]
     Parse --> Normalize[Normalize text]
     Normalize --> Chunk[Chunk: 800 tokens, 120 overlap]
-    Chunk --> Embed[Batch embed via<br/>text-embedding-3-small]
+    Chunk --> Embed[Batch embed via direct OpenAI SDK<br/>text-embedding-3-small]
     Embed --> Upsert[Upsert into document_chunks<br/>vector(1536)]
     Upsert --> Update[Update document status = indexed]
     Update --> End([Ready for retrieval])
@@ -174,18 +170,20 @@ flowchart TD
 
 ---
 
-## 5. LangChain Components Used
+## 5. RAG Components (Direct OpenAI SDK — No LangChain)
 
-| Component | LangChain.js Class | Role |
+> **Implementation reality:** The pipeline uses the direct OpenAI SDK and custom services, NOT LangChain.js. This section documents the draft mapping; the actual components are:
+
+| Component | Actual Implementation | Role |
 |---|---|---|
-| Embeddings | `OpenAIEmbeddings` | `text-embedding-3-small` calls |
-| Text Splitter | `RecursiveCharacterTextSplitter` | Chunking: 800 tokens, 120 overlap |
+| Embeddings | `embeddingService.generateBatchEmbeddings` (OpenAI SDK batch) | `text-embedding-3-small` calls |
+| Text Splitting | `textChunker` (gpt-3-encoder) | Chunking: 800 tokens, 120 overlap |
 | Vector Store | Custom pgvector client (`node-postgres` + SQL) | pgvector accessed directly via SQL |
-| Chat Model | `ChatOpenAI` | `gpt-4o-mini` streaming |
-| Prompt | `ChatPromptTemplate` | System + user message construction |
-| Output Parser | `StringOutputParser` | Plain text answer |
+| Chat Model | `chatService.executeRAG` (OpenAI SDK streaming) | `gpt-4o-mini` streaming |
+| Prompt | `ragPrompt.buildUserPrompt` | System + user message construction |
+| Output Parser | Direct streaming text accumulation | Plain text answer |
 
-No additional LangChain packages (e.g., no `langchain-chroma`, no `langchain-pinecone`) — pgvector is accessed directly via SQL to keep the stack minimal.
+The `langchain` npm package is installed in `backend/package.json` but is NOT imported anywhere; it is an unused dependency. (See ADR-009.)
 
 ---
 
@@ -239,7 +237,7 @@ Tests assert:
 - [ ] Embedding model `text-embedding-3-small` (1536 dims) matches `pgvector` column
 - [ ] Cosine distance (`<=>`) with HNSW index for retrieval
 - [ ] Organization-scoped retrieval via JOIN on `documents.organization_id`
-- [ ] LangChain.js used for embedding, splitting, chat orchestration
+- [ ] Direct OpenAI SDK used for embedding, splitting (custom chunker), and chat orchestration (no LangChain)
 - [ ] Chunking: 800 tokens / 120 overlap / Top 5
 - [ ] Streaming via SSE
 - [ ] Citations mapped to `message_sources`; no invented citations

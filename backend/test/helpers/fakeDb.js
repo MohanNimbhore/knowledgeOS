@@ -11,7 +11,7 @@
  */
 
 function createFakeDb() {
-  const tables = { conversations: [], messages: [] };
+  const tables = { conversations: [], messages: [], message_sources: [] };
   let counter = 1;
 
   const uuid = () => `11111111-1111-4111-8111-${String(counter++).padStart(12, '0')}`;
@@ -144,6 +144,47 @@ function createFakeDb() {
       return { rows: [], rowCount: row ? 1 : 0 };
     }
 
+    if (s.includes('insert into message_sources')) {
+      const [messageId, documentId, documentChunkId] = params;
+      const existing = tables.message_sources.find(
+        (ms) => ms.message_id === messageId && ms.document_chunk_id === documentChunkId
+      );
+      if (existing) return { rows: [], rowCount: 0 }; // ON CONFLICT DO NOTHING
+      const row = {
+        id: uuid(),
+        message_id: messageId,
+        document_id: documentId,
+        document_chunk_id: documentChunkId,
+        relevance_score: null,
+        created_at: now(),
+      };
+      tables.message_sources.push(row);
+      return { rows: [row], rowCount: 1 };
+    }
+
+    if (s.includes('from message_sources') && s.includes('inner join messages')) {
+      // getMessageSources (ownership via conversation join)
+      const [conversationId, organizationId, userId] = params;
+      const conv = tables.conversations.find(
+        (c) =>
+          c.id === conversationId &&
+          c.organization_id === organizationId &&
+          c.user_id === userId &&
+          c.deleted_at === null
+      );
+      if (!conv) return { rows: [], rowCount: 0 };
+      const rows = tables.message_sources
+        .filter((ms) => {
+          const msg = tables.messages.find((m) => m.id === ms.message_id);
+          return msg && msg.conversation_id === conversationId;
+        })
+        .map((ms) => ({
+          ...ms,
+          document_title: `Doc ${ms.document_id}`,
+        }));
+      return { rows, rowCount: rows.length };
+    }
+
     if (s.includes('from messages') && s.includes('inner join conversations')) {
       // getMessages (ownership via join, keyset on (created_at, id))
       const [conversationId, organizationId, userId] = params;
@@ -181,12 +222,14 @@ function createFakeDb() {
     return {
       conversations: tables.conversations.map((c) => ({ ...c })),
       messages: tables.messages.map((m) => ({ ...m })),
+      message_sources: tables.message_sources.map((ms) => ({ ...ms })),
     };
   }
 
   function restore(snapshot) {
     tables.conversations = snapshot.conversations.map((c) => ({ ...c }));
     tables.messages = snapshot.messages.map((m) => ({ ...m }));
+    tables.message_sources = snapshot.message_sources.map((ms) => ({ ...ms }));
   }
 
   const api = {
@@ -222,6 +265,7 @@ function createFakeDb() {
     reset() {
       tables.conversations = [];
       tables.messages = [];
+      tables.message_sources = [];
       counter = 1;
     },
     /** Convenience: seed a conversation and return it. */

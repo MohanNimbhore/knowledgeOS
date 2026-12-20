@@ -310,10 +310,16 @@ Links assistant messages to the document chunks used as evidence (citations).
 | `relevance_score` | DOUBLE PRECISION | YES | | Cosine similarity at retrieval time |
 | `created_at` | TIMESTAMPTZ | NO | `now()` | |
 
-**Indexes:**
+**Indexes / constraints:**
 - PK `id`
-- `message_id`
-- `document_chunk_id`
+- UNIQUE `(message_id, document_chunk_id)` — prevents duplicate source rows on retry
+- `message_id`, `document_chunk_id`, `document_id` indexes
+
+**Implementation notes:**
+- Added by migration `012_add_message_sources.sql` (latest migration; not applied to the local `knowledgeos` DB, which is still at 001–008).
+- `messages.sources` (JSONB) is retained for API/frontend compatibility; the relational table is populated transactionally alongside the assistant message by `conversationService.persistTurn()`.
+- The migration backfills existing JSONB sources into `message_sources` where reliable `documentId`/`chunkId` UUIDs exist; `relevance_score` stays NULL for backfilled rows (the JSONB does not store similarity). Rows are inserted with `ON CONFLICT DO NOTHING`.
+- `document_id`/`document_chunk_id` cascade on delete, so deleting a document removes its chunks and any source references that point at them (no orphaned citations).
 
 ---
 

@@ -448,6 +448,214 @@ describe('M4.4 chat persistence (via /api/chat/stream)', () => {
     });
   });
 
+  describe('message_sources relational persistence', () => {
+    const UUID_SOURCES = [
+      {
+        citationId: '[S1]',
+        documentId: '11111111-1111-4111-8111-111111111111',
+        documentTitle: 'Policy Doc',
+        chunkId: '22222222-2222-4222-8222-222222222222',
+        pageNumber: 1,
+        relevantExcerpt: '$100',
+      },
+      {
+        citationId: '[S2]',
+        documentId: '33333333-3333-4333-8333-333333333333',
+        documentTitle: 'Other Doc',
+        chunkId: '44444444-4444-4444-8444-444444444444',
+        pageNumber: 2,
+        relevantExcerpt: 'Other content',
+      },
+    ];
+
+    function setupRagWithUuidSources() {
+      retrieve.mockResolvedValue([{ id: 'c1', content: 'x' }]);
+      buildContext.mockReturnValue({
+        context: '[S1] $100 [S2] other',
+        sources: UUID_SOURCES,
+        totalTokens: 20,
+        truncated: false,
+      });
+      buildMessages.mockReturnValue([]);
+      openai.chat.completions.create.mockResolvedValue(streamChunks(['The answer is [S1] and [S2].']));
+    }
+
+    test('persists relational message_sources rows alongside JSONB sources', async () => {
+      setupRagWithUuidSources();
+      const req = createMockReq({ question: 'What is the policy?' });
+      const res = createMockRes();
+
+      await streamChatController(req, res);
+
+      const done = doneEvent(parseEvents(res.write));
+      expect(done.data.persisted).toBe(true);
+
+      // JSONB compatibility: assistant message still carries the sources array
+      const assistant = fake.tables.messages.find((m) => m.role === 'assistant');
+      expect(assistant.sources).toEqual(UUID_SOURCES);
+
+      // Relational persistence: message_sources rows exist
+      expect(fake.tables.message_sources).toHaveLength(2);
+      const pairs = fake.tables.message_sources.map((ms) => ({
+        messageId: ms.message_id,
+        documentId: ms.document_id,
+        chunkId: ms.document_chunk_id,
+      }));
+      expect(pairs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            documentId: UUID_SOURCES[0].documentId,
+            chunkId: UUID_SOURCES[0].chunkId,
+          }),
+          expect.objectContaining({
+            documentId: UUID_SOURCES[1].documentId,
+            chunkId: UUID_SOURCES[1].chunkId,
+          }),
+        ])
+      );
+      // All source rows reference the assistant message
+      const assistantId = assistant.id;
+      for (const ms of fake.tables.message_sources) {
+        expect(ms.message_id).toBe(assistantId);
+      }
+    });
+
+    test('skips incomplete/invalid source references (missing documentId/chunkId)', async () => {
+      const PARTIAL_SOURCES = [
+        {
+          citationId: '[S1]',
+          documentId: '11111111-1111-4111-8111-111111111111',
+          chunkId: '22222222-2222-4222-8222-222222222222',
+          documentTitle: 'Valid',
+          relevantExcerpt: 'ok',
+        },
+        {
+          citationId: '[S2]',
+          documentTitle: 'Missing chunkId',
+          relevantExcerpt: 'no chunk',
+        },
+      ];
+      retrieve.mockResolvedValue([{ id: 'c1', content: 'x' }]);
+      buildContext.mockReturnValue({
+        context: '[S1] ok',
+        sources: PARTIAL_SOURCES,
+        totalTokens: 5,
+        truncated: false,
+      });
+      buildMessages.mockReturnValue([]);
+      openai.chat.completions.create.mockResolvedValue(streamChunks(['answer']));
+
+      const req = createMockReq({ question: 'What is the policy?' });
+      const res = createMockRes();
+
+      await streamChatController(req, res);
+
+      const done = doneEvent(parseEvents(res.write));
+      expect(done.data.persisted).toBe(true);
+      // Only the complete source should be persisted relationally
+      expect(fake.tables.message_sources).toHaveLength(1);
+      expect(fake.tables.message_sources[0].document_chunk_id).toBe(
+        '22222222-2222-4222-8222-222222222222'
+      );
+      // JSONB still includes both sources (frontend compatibility)
+      const assistant = fake.tables.messages.find((m) => m.role === 'assistant');
+      expect(assistant.sources).toEqual(PARTIAL_SOURCES);
+    });
+
+    test('duplicate prevention: re-persisting the same message/chunk does not duplicate rows', async () => {
+      setupRagWithUuidSources();
+      const req = createMockReq({ question: 'What is the policy?' });
+      const res = createMockRes();
+
+      await streamChatController(req, res);
+      expect(fake.tables.message_sources).toHaveLength(2);
+
+      // Simulate a retry: re-insert the same assistant message/chunk pairs.
+      const assistant = fake.tables.messages.find((m) => m.role === 'assistant');
+      const client = fake.getClient();
+      const { insertMessageSourcesClient } = require('../../src/models/conversation');
+      await insertMessageSourcesClient(client, { messageId: assistant.id, sources: UUID_SOURCES });
+
+      // No duplicates added (ON CONFLICT DO NOTHING)
+      expect(fake.tables.message_sources).toHaveLength(2);
+    });
+  });
+
+  describe('message_sources retrieval and tenant isolation', () => {
+    const { getMessageSources } = require('../../src/models/conversation');
+
+    const UUID_SOURCES = [
+      { citationId: '[S1]', documentId: '11111111-1111-4111-8111-111111111111', documentTitle: 'Policy Doc', chunkId: '22222222-2222-4222-8222-222222222222', pageNumber: 1, relevantExcerpt: '$100' },
+      { citationId: '[S2]', documentId: '33333333-3333-4333-8333-333333333333', documentTitle: 'Other Doc', chunkId: '44444444-4444-4444-8444-444444444444', pageNumber: 2, relevantExcerpt: 'Other content' },
+    ];
+
+    function setupRagWithUuidSources() {
+      retrieve.mockResolvedValue([{ id: 'c1', content: 'x' }]);
+      buildContext.mockReturnValue({ context: '[S1] $100 [S2] other', sources: UUID_SOURCES, totalTokens: 20, truncated: false });
+      buildMessages.mockReturnValue([]);
+      openai.chat.completions.create.mockResolvedValue(streamChunks(['The answer is [S1] and [S2].']));
+    }
+
+    test('retrieves persisted sources for an existing conversation (round-trip)', async () => {
+      setupRagWithUuidSources();
+      const req = createMockReq({ question: 'What is the policy?' });
+      const res = createMockRes();
+
+      await streamChatController(req, res);
+      expect(doneEvent(parseEvents(res.write)).data.persisted).toBe(true);
+
+      const conv = fake.tables.conversations[0];
+      const rows = await getMessageSources({
+        conversationId: conv.id,
+        organizationId: conv.organization_id,
+        userId: conv.user_id,
+      });
+
+      expect(rows).toHaveLength(2);
+      expect(rows.map((r) => r.document_chunk_id).sort()).toEqual([
+        '22222222-2222-4222-8222-222222222222',
+        '44444444-4444-4444-8444-444444444444',
+      ].sort());
+      // every row belongs to the assistant message that was persisted
+      const assistantId = fake.tables.messages.find((m) => m.role === 'assistant').id;
+      for (const row of rows) expect(row.message_id).toBe(assistantId);
+    });
+
+    test('tenant isolation: sources are scoped to the requesting organization and user', async () => {
+      setupRagWithUuidSources();
+      const req = createMockReq({ question: 'What is the policy?' });
+      const res = createMockRes();
+
+      await streamChatController(req, res);
+      const conv = fake.tables.conversations[0];
+
+      // Wrong organization -> no sources
+      expect(
+        await getMessageSources({
+          conversationId: conv.id,
+          organizationId: 'other-org',
+          userId: conv.user_id,
+        })
+      ).toEqual([]);
+      // Wrong user -> no sources
+      expect(
+        await getMessageSources({
+          conversationId: conv.id,
+          organizationId: conv.organization_id,
+          userId: 'other-user',
+        })
+      ).toEqual([]);
+      // Correct scope -> sources returned
+      expect(
+        await getMessageSources({
+          conversationId: conv.id,
+          organizationId: conv.organization_id,
+          userId: conv.user_id,
+        })
+      ).toHaveLength(2);
+    });
+  });
+
   describe('empty evidence', () => {
     test('persists both messages with null sources and completes', async () => {
       retrieve.mockResolvedValue([]);

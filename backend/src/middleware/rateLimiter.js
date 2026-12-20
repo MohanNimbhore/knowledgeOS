@@ -95,6 +95,23 @@ function getClientKey(req) {
 }
 
 /**
+ * Build the rate-limit key. Prefers the authenticated user identity when
+ * available (authenticated endpoints), otherwise falls back to the client IP.
+ * This prevents spoofable X-Forwarded-For headers from affecting the key for
+ * authenticated users and provides per-user isolation for chat/general API.
+ * Auth endpoints (login/register/refresh) run before authentication and have
+ * no req.user, so they remain IP-based (correct for brute-force protection).
+ * @param {import('express').Request} req - Express request
+ * @param {string} keyPrefix - Redis/in-memory key prefix for this bucket
+ * @returns {string} Rate limit key
+ */
+function getRateLimitKey(req, keyPrefix) {
+  const userId = req.user && req.user.id;
+  const identity = userId ? `user:${userId}` : `ip:${getClientKey(req)}`;
+  return `${keyPrefix}:${identity}`;
+}
+
+/**
  * Rate limiting middleware factory.
  * @param {Object} options
  * @param {number} options.windowMs - Window size in milliseconds
@@ -112,7 +129,7 @@ function rateLimit({
   countSuccesses = true,
 }) {
   return async (req, res, next) => {
-    const key = `${keyPrefix}:${getClientKey(req)}`;
+    const key = getRateLimitKey(req, keyPrefix);
     const now = Date.now();
 
     if (redisAvailable && redisClient) {
@@ -324,6 +341,7 @@ function trackAuthFailure({ windowMs, max, keyPrefix }) {
 
 module.exports = {
   rateLimit,
+  getRateLimitKey,
   loginRateLimit,
   registerRateLimit,
   refreshRateLimit,

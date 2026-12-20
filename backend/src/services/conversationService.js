@@ -223,12 +223,23 @@ async function persistTurn({
     });
 
     // Persist the assistant message with trusted source metadata only.
-    await conversationModel.insertMessageClient(client, {
+    const assistantMessage = await conversationModel.insertMessageClient(client, {
       conversationId: resolvedConversationId,
       role: 'assistant',
       content: answer,
       sources: Array.isArray(sources) && sources.length > 0 ? sources : null,
     });
+
+    // Persist relational source references (message_sources) in the same
+    // transaction. JSONB sources on the message remain the API/frontend
+    // compatibility shape; relational rows are authoritative for citation
+    // integrity and backfill/resilience.
+    if (Array.isArray(sources) && sources.length > 0) {
+      await conversationModel.insertMessageSourcesClient(client, {
+        messageId: assistantMessage.id,
+        sources,
+      });
+    }
 
     await client.query('COMMIT');
 

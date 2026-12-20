@@ -238,6 +238,73 @@ async function insertMessageClient(client, { conversationId, role, content, sour
 }
 
 /**
+ * Insert source references for an assistant message using an existing client
+ * (for transactions). Accepts the same source objects produced by contextBuilder
+ * (documentId/chunkId camelCase) and maps them to the message_sources schema.
+ *
+ * @param {import('pg').PoolClient} client - Transaction client
+ * @param {Object} data - Source data
+ * @param {string} data.messageId - Assistant message UUID
+ * @param {Array<Object>} [data.sources] - Source metadata (assistant only)
+ * @returns {Promise<number>} Number of rows inserted
+ */
+async function insertMessageSourcesClient(client, { messageId, sources }) {
+  if (!Array.isArray(sources) || sources.length === 0) return 0;
+
+  let inserted = 0;
+  for (const source of sources) {
+    const documentId = source.documentId || source.document_id;
+    const chunkId = source.chunkId || source.chunk_id;
+    if (!documentId || !chunkId) continue; // skip incomplete/invalid references
+
+    // Insert one row at a time for simplicity and compatibility with test doubles.
+    // Duplicates are suppressed by the unique constraint via ON CONFLICT DO NOTHING.
+    const sql = `
+      INSERT INTO message_sources (message_id, document_id, document_chunk_id)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (message_id, document_chunk_id) DO NOTHING
+    `;
+    const res = await client.query(sql, [messageId, documentId, chunkId]);
+    inserted += res.rowCount || 0;
+  }
+  return inserted;
+}
+
+/**
+ * Fetch message_sources for a conversation, joined with document titles.
+ * Used for debugging/inspection; the API still returns JSONB sources for
+ * frontend compatibility via getMessages.
+ * @param {Object} params - Query parameters
+ * @param {string} params.conversationId - Conversation UUID
+ * @param {string} params.organizationId - Organization UUID (from auth)
+ * @param {string} params.userId - Owner user UUID (from auth)
+ * @returns {Promise<Array<Object>>} Source rows with document title
+ */
+async function getMessageSources({ conversationId, organizationId, userId }) {
+  const sql = `
+    SELECT
+      ms.id,
+      ms.message_id,
+      ms.document_id,
+      ms.document_chunk_id,
+      ms.relevance_score,
+      ms.created_at,
+      d.title AS document_title
+    FROM message_sources ms
+    INNER JOIN messages m ON m.id = ms.message_id
+    INNER JOIN conversations c ON c.id = m.conversation_id
+    INNER JOIN documents d ON d.id = ms.document_id
+    WHERE c.id = $1
+      AND c.organization_id = $2
+      AND c.user_id = $3
+      AND c.deleted_at IS NULL
+    ORDER BY ms.created_at ASC, ms.id ASC
+  `;
+  const res = await query(sql, [conversationId, organizationId, userId]);
+  return res.rows;
+}
+
+/**
  * Touch a conversation's updated_at using an existing client (for transactions).
  * @param {import('pg').PoolClient} client - Transaction client
  * @param {string} conversationId - Conversation UUID
@@ -257,6 +324,8 @@ module.exports = {
   updateConversationTitle,
   deleteConversation,
   insertMessageClient,
+  insertMessageSourcesClient,
+  getMessageSources,
   touchConversationUpdatedAtClient,
   encodeCursor,
   parseCursor,

@@ -126,18 +126,19 @@ No public write endpoint — chunks are created only by BullMQ ingestion workers
 | Method | Path | Description | Auth |
 |---|---|---|---|
 | `POST` | `/messages` | Send a user message (non-streaming) | Access token |
-| `GET` | `/rag/chat/stream` | SSE stream: ask question, get streaming answer | Access token |
+| `POST` | `/chat/stream` | SSE stream: ask question, get streaming answer (actual implemented contract; ADR-015) | Access token |
+| `GET` | `/rag/chat/stream` | (draft) SSE stream: ask question, get streaming answer — NOT implemented; superseded by POST /chat/stream | Access token |
 | `GET` | `/conversations/:id/messages` | List messages | Access token + participant |
 | `GET` | `/messages/:id/sources` | Get cited sources for an assistant message | Access token + participant |
 
 **POST /messages** (non-streaming)
 - Request: `{ conversationId, content }`
 - Response: `201 { message, sources }`
+**GET /rag/chat/stream** (SSE) — DRAFT, NOT IMPLEMENTED
 
-**GET /rag/chat/stream** (SSE)
-- Query params: `conversationId`, `content`
-- Event stream: `data: { type: "token", content: "..." }`, `data: { type: "sources", sources: [...] }`, `data: { type: "done" }`
-- Persists user message, assistant message, and `message_sources` on completion.
+> The implemented contract is `POST /api/chat/stream` with a JSON body and SSE events `sources` → `token` → `done`/`error` (see ADR-015 and the "Actual contract" note above). This GET/query-param variant with `data: { type: ... }` payloads is a draft design only.
+
+Draft (not implemented): Query params `conversationId`, `content`. Event stream: `data: { type: "token", content: "..." }`, `data: { type: "sources", sources: [...] }`, `data: { type: "done" }`. Persists user message, assistant message, and `message_sources` on completion.
 
 ---
 
@@ -203,10 +204,14 @@ No public write endpoint — chunks are created only by BullMQ ingestion workers
 
 ## 13. Rate Limiting
 
-- Auth endpoints: 5 requests per minute per IP.
-- General API: 100 requests per minute per user.
-- RAG streaming: 20 requests per minute per user.
-- Implemented via Express middleware with Redis store.
+Implemented policy (user-aware keys; see `backend/src/middleware/rateLimiter.js`):
+
+- Authenticated endpoints (chat, general API): limited **per authenticated user**. Chat: 30 requests/min/user. General API: 100 requests/min/user.
+- Unauthenticated endpoints (login, register, refresh) run before authentication and have no user identity, so they are limited **per IP**. Login/register/refresh use a 15-minute window with failed-attempt tracking; successful refreshes are capped at 30/min.
+- Redis failure falls back to in-memory counters (safe, per-process). Keys never use spoofable `X-Forwarded-For` for authenticated users; unauthenticated clients use the socket/connection IP.
+- Over-limit returns `429` with `{ "error": { "code": "RATE_LIMITED", "message": ... } }` and `Retry-After` / `X-RateLimit-*` headers.
+
+> Note: draft values in earlier sections (auth 5/min, general 100/min, RAG 20/min) were not applied blindly — live protections were retained and only the keying was corrected to user-aware.
 
 ---
 
@@ -229,10 +234,11 @@ No public write endpoint — chunks are created only by BullMQ ingestion workers
 
 **Request:**
 ```
-GET /api/v1/rag/chat/stream?conversationId=550e8400-e29b-41d4-a716-446655440000&content=What%20is%20the%20home%20office%20stipend%3F
+POST /api/v1/chat/stream
+Content-Type: application/json
 Authorization: Bearer <access_token>
-Cookie: refresh_token=<jwt>
-Accept: text/event-stream
+
+{ "question": "What is the home office stipend?" }
 ```
 
 **Response (SSE):**

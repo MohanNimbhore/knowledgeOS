@@ -18,7 +18,7 @@ The stack is locked per the KnowledgeOS Master System Prompt:
 | Frontend | Next.js, React, JavaScript (JSX), Tailwind CSS, shadcn/ui, Framer Motion |
 | Backend | Node.js, Express.js, JavaScript (CommonJS), REST APIs |
 | Database | PostgreSQL, pgvector |
-| AI / RAG | OpenAI API, LangChain.js, text embeddings |
+| AI / RAG | OpenAI SDK (direct); text embeddings |
 | Storage | AWS S3 |
 | Background Processing | Redis, BullMQ |
 | Validation | Zod |
@@ -128,7 +128,7 @@ packages:
 | **Authorization** | Organization-scoped RBAC: `owner`, `admin`, `member`, `viewer`. Middleware enforces resource ownership and role-based access. |
 | **Document Management** | Metadata CRUD, presigned S3 POST/GET URLs, processing status transitions, file type/size validation. |
 | **Ingestion Pipeline** | BullMQ producers (on document upload) and consumers (parse → chunk → embed → upsert to pgvector). |
-| **RAG Orchestration** | LangChain.js service: embed user query, cosine-similarity search against `document_chunks`, assemble context, generate answer with citations, stream tokens via SSE. |
+| **RAG Orchestration** | Direct OpenAI SDK service: embed user query, cosine-similarity search against `document_chunks`, assemble context, generate answer with citations, stream tokens via SSE. (LangChain.js is NOT used — see ADR-009.) |
 | **Conversation/Message** | CRUD for conversations and messages, message source linkage, streaming responses via SSE. |
 | **Audit Logging** | Immutable append-only audit log for all mutating actions. |
 | **Background Jobs** | BullMQ workers for document ingestion, embedding regeneration. |
@@ -260,24 +260,19 @@ sequenceDiagram
     participant U as User
     participant W as Web
     participant A as API (Express.js)
-    participant L as LangChain.js
     participant OAI as OpenAI API
     participant DB as PostgreSQL + pgvector
 
     U->>W: Ask question
-    W->>A: GET /api/v1/rag/chat/stream (question, conversationId)
+    W->>A: POST /api/v1/chat/stream (JSON { question, conversationId? })
     A->>DB: Verify conversation belongs to user's org
-    A->>L: Embed question (text-embedding-3-small)
-    L->>OAI: Create embedding
-    OAI-->>L: 1536-dim vector
-    L->>DB: SELECT chunks WHERE org = user.org ORDER BY embedding <=> query LIMIT 5
-    DB-->>L: Top chunks + content
-    L-->>A: Return context chunks
-    A->>L: Generate answer with citations (GPT-4o-mini)
-    L->>OAI: Chat completion (streaming)
-    OAI-->>L: Token stream
-    L-->>A: Stream tokens + source chunk IDs
-    A-->>W: SSE stream (tokens + sources)
+    A->>OAI: Create embedding (text-embedding-3-small)
+    OAI-->>A: 1536-dim vector
+    A->>DB: SELECT chunks WHERE org = user.org ORDER BY embedding <=> query LIMIT 5
+    DB-->>A: Top chunks + content
+    A->>OAI: Generate answer with citations (GPT-4o-mini, streaming)
+    OAI-->>A: Token stream
+    A-->>W: SSE stream (sources, tokens, done)
     W-->>U: Render streaming answer + citations
     A->>DB: INSERT user message, assistant message, message_sources
 ```

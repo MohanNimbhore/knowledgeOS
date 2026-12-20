@@ -486,7 +486,16 @@ async function startWorker() {
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-startWorker().catch((err) => {
-  logger.error('Failed to start worker', { error: err.message });
-  process.exit(1);
-});
+// Export for tests; only auto-start when executed directly (not when required).
+module.exports = {
+  isRetryableError,
+  PERMANENT_ERROR_CODES,
+  processIngestionJob,
+};
+
+if (require.main === module) {
+  startWorker().catch((err) => {
+    logger.error('Failed to start worker', { error: err.message });
+    process.exit(1);
+  });
+}

@@ -118,9 +118,9 @@ Per the master system prompt, P0 must be complete before P1/P2:
 | Task | Description |
 |---|---|
 | M4.1 | `conversations`, `messages`, `message_sources` tables + migrations |
-| M4.2 | LangChain RAG service: query embedding → pgvector retrieval → OpenAI answer |
-| M4.3 | SSE streaming endpoint `/api/v1/rag/chat/stream` |
-| M4.4 | Citation mapping + `message_sources` persistence (single transaction) |
+| M4.2 | Direct OpenAI SDK RAG service: query embedding → pgvector retrieval → OpenAI answer (no LangChain; see ADR-009) |
+| M4.3 | SSE streaming endpoint `POST /api/v1/chat/stream` (JSON body; `sources` → `token` → `done`) — done |
+| M4.4 | Citation mapping + `message_sources` persistence (single transaction) — done |
 | M4.5 | Frontend: chat UI, conversation list, streaming messages (Framer Motion), source citations |
 | M4.6 | RAG evaluation tests against 10 Nexora documents (Q&A pairs) |
 
@@ -134,7 +134,7 @@ Per the master system prompt, P0 must be complete before P1/P2:
 |---|---|
 | M5.1 | Dashboard home page (org overview, recent documents, recent conversations) |
 | M5.2 | `audit_logs` table + immutable append-only logging for mutating actions |
-| M5.3 | Rate limiting (auth: 5/min, general: 100/min, RAG: 20/min) |
+| M5.3 | Rate limiting — done in M4.3: user-aware keys (chat 30/min/user, general 100/min/user; auth endpoints per-IP with failed-attempt tracking) |
 | M5.4 | Global exception handling, standard error envelopes, request ID tracing |
 | M5.5 | Seed script (`packages/db/seed/nexora-seed.js`) with 10 Nexora documents |
 | M5.6 | E2E Playwright tests: login → upload → ask question → verify citation |
